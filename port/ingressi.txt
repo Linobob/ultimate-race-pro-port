@@ -1,0 +1,2 @@
+# Funzioni di Ultim@te Race Pro (eseguibile del CD) raggiunte solo tramite puntatore e non trovate
+# dalla ricerca automatica: una per riga, in esadecimale. Le usa winfinto.py costruisci --ingressi.

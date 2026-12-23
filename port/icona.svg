@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Icona del port (disegno nostro, non del gioco): strada in prospettiva verso una bandiera a scacchi. -->
+  <defs>
+    <linearGradient id="cielo" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1b2140"/>
+      <stop offset="1" stop-color="#e0662a"/>
+    </linearGradient>
+    <pattern id="scacchi" width="32" height="32" patternUnits="userSpaceOnUse">
+      <rect width="32" height="32" fill="#f4f4f4"/>
+      <rect width="16" height="16" fill="#111"/>
+      <rect x="16" y="16" width="16" height="16" fill="#111"/>
+    </pattern>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="44" fill="url(#cielo)"/>
+  <path d="M8 170 L248 170 L248 204 Q248 248 204 248 L52 248 Q8 248 8 204 Z" fill="#2b2b31"/>
+  <path d="M104 170 L152 170 L230 248 L26 248 Z" fill="#45454e"/>
+  <path d="M126 176 L130 176 L134 196 L122 196 Z M119 206 L137 206 L142 236 L114 236 Z" fill="#f2c230"/>
+  <g transform="translate(76 40) skewY(-8)">
+    <rect x="0" y="0" width="112" height="80" fill="url(#scacchi)" stroke="#111" stroke-width="4"/>
+  </g>
+  <rect x="68" y="34" width="8" height="140" rx="3" fill="#d9d9d9"/>
+</svg>

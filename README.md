@@ -70,6 +70,44 @@ Start the program with `--dati FOLDER` to keep everything in another folder. Rec
 - Windows 10 version 1903 or newer, or Linux with glibc 2.34 or newer (Ubuntu 22.04, Mint 21, Debian 12, Steam Deck)
 - About 600 MB of disk space (the game files, the built game code and the compiler's cache)
 
+## Building it yourself
+
+All the port's code is here. The game's isn't: it's translated from your own copy when you build.
+
+- `port/`: the port itself. The game functions rewritten by hand (physics, menus, championship, controls, drawing), the build scripts and the browser page.
+- `retro-tools/cpu/x86/`: the static recompiler, from x86 machine code to C, and the tool that checks each translated function against the original in an emulator.
+- `retro-tools/sistemi/windows/`: the compatibility layer that stands in for Windows 98, DirectX and 3dfx Glide, on SDL 2 and OpenGL.
+- `pubblico/`: the files that go into the downloads.
+
+Comments and script messages are in Italian. Some mention `note/`, the working notes, which aren't in this repository.
+
+**Run it on Linux** (Ubuntu, Debian or Mint):
+
+1. Install the tools:
+   ```sh
+   sudo apt install git gcc python3-venv libsdl2-dev libgl-dev
+   git clone https://github.com/Linobob/ultimate-race-pro-port
+   cd ultimate-race-pro-port
+   python3 -m venv .venv && . .venv/bin/activate && pip install capstone
+   ```
+2. Copy all the files of your CD into `gioco/cd/estratto/`, so that you have `gioco/cd/estratto/ULTIM@TE RACE PRO/Ultim@te Race Pro.exe`.
+3. Build and play:
+   ```sh
+   sh port/costruisci.sh
+   sh port/gioca.sh
+   ```
+
+**Make the downloads:** `port/appimage.sh --codice-separato` (Linux) and `port/windows.sh --codice-separato` (Windows, cross-compiled from Linux with mingw-w64), or `port/release.sh` for both. They also need `pip install pyinstaller ziglang`, ImageMagick with SVG support, curl and what `retro-tools/sistemi/windows/sdl2_statica.sh` lists. One part of the Windows download, `prepara.exe`, has to be made on Windows:
+
+```sh
+pip install pyinstaller capstone
+python retro-tools/sistemi/windows/cartella_prepara.py --congela -o prepara-windows
+```
+
+Then copy `prepara-windows/prepara` to `lavoro/prepara-windows/prepara` on the Linux machine.
+
+The code here is the code of the latest release; its number is in `pubblico/VERSIONE`.
+
 ## Not there yet
 
 - Multiplayer
@@ -81,6 +119,6 @@ Open an issue with your system, what you were doing, and `registro.txt` from the
 
 ## Credits and rights
 
-Port by Linobob. It uses [retro-tools](https://github.com/Linobob/retro-tools) (MIT), SDL 2, Zig and Capstone; all notices are in `THIRD-PARTY.txt`, inside each download.
+Port by Linobob. Its code is under the [MIT license](LICENSE), and so are the retro-tools it's built with (also by Linobob). It uses SDL 2, Zig and Capstone; all notices are in [THIRD-PARTY.txt](THIRD-PARTY.txt), which is inside each download too.
 
-This is a fan project, not affiliated with or endorsed by the owners of the game. Ultim@te Race Pro, its code, art and names belong to their owners.
+This is a fan project, not affiliated with or endorsed by the owners of the game. Ultim@te Race Pro, its code, art and names belong to their owners; the MIT license covers only the port.

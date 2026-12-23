@@ -1,0 +1,12 @@
+# File del gioco originale: mai su git
+/gioco/*
+!/gioco/LEGGIMI.md
+
+# File generati
+/lavoro/
+
+# Varie
+__pycache__/
+*.pyc
+.venv/
+lavoro-*/

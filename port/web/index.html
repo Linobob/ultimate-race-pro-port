@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="apple-touch-icon" href="icona-192.png">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icona-192.png">
+<title>Ultim@te Race Pro</title>
+<style>
+  html, body { margin: 0; height: 100%; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; background: #000; color: #ddd; font: 15px system-ui, sans-serif; overflow: hidden; }
+  #canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #stato { position: absolute; left: 8px; right: 8px; bottom: 8px; max-height: 40%; overflow: auto; white-space: pre-wrap;
+           background: rgba(0,0,0,.7); padding: 6px; border-radius: 6px; font: 12px monospace; z-index: 6; }
+  #stato:empty { display: none; }
+  #via { position: absolute; inset: 0; overflow: auto; background: #14161a; z-index: 7; }
+  #via .dentro { max-width: 34em; margin: 0 auto; padding: 14px 16px 24px; }
+  #via h1 { font-size: 20px; margin: 4px 0 10px; color: #ffb454; }
+  #via p { margin: 8px 0; line-height: 1.35; }
+  #via .piccolo { font-size: 13px; color: #9aa; }
+  #via button, #via label.pulsante { display: inline-block; font: 17px system-ui, sans-serif; padding: 12px 20px; margin: 6px 8px 6px 0;
+        border-radius: 10px; border: 0; background: #3a3f4a; color: #fff; cursor: pointer; }
+  #via button.primo { background: #c0262b; font-size: 20px; padding: 14px 34px; }
+  #via input[type=file] { display: none; }
+  #via .riga { margin: 10px 0; }
+  #via select, #via input[type=checkbox] { font-size: 16px; margin-right: 6px; }
+  #barra { height: 10px; background: #2a2d35; border-radius: 5px; overflow: hidden; margin: 10px 0; display: none; }
+  #barra div { height: 100%; width: 0; background: #ffb454; }
+  #avviso { color: #ff8a80; }
+  #ingranaggio { position: absolute; z-index: 6; top: calc(6px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%);
+         width: 46px; height: 38px; border: 0; border-radius: 10px; background: rgba(40,44,54,.55); color: #fff; font-size: 24px;
+         line-height: 38px; padding: 0; opacity: .6; cursor: pointer; }
+  #ingranaggio:hover { opacity: 1; }
+  .nascosto { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="canvas" oncontextmenu="event.preventDefault()"></canvas>
+<div id="stato"></div>
+<button id="ingranaggio" class="nascosto" title="Settings (Tab)" aria-label="Settings">&#9881;</button>
+<div id="via"><div class="dentro">
+  <h1>Ultim@te Race Pro</h1>
+  <p id="avviso"></p>
+  <p id="messaggio">Loading...</p>
+  <div id="barra"><div></div></div>
+  <div id="gioca" class="nascosto">
+    <button class="primo" id="start">Start</button>
+    <p class="piccolo">The settings (graphics, physics, championship, on-screen buttons...) open after Start, and during
+       the game with the &#9881; button at the top or with Tab.</p>
+  </div>
+  <div id="scegli" class="nascosto">
+    <p>The game data is not included: it comes from your own original CD. Choose one of:</p>
+    <p class="piccolo">&bull; a CD image: an <b>.iso</b> file, or a <b>.cue</b> together with its <b>.bin</b> (this also brings the music)<br>
+       &bull; a <b>.zip</b> of the game folder from the CD (the one containing <i>Ultim@te Race Pro.exe</i>)</p>
+    <label class="pulsante">Choose CD image or zip<input type="file" id="file" multiple></label>
+    <label class="pulsante nascosto" id="pulsante-cartella">Choose folder<input type="file" id="cartella" webkitdirectory multiple></label>
+    <p class="piccolo" id="dove"></p>
+  </div>
+  <p class="piccolo"><a href="#" id="cambia" class="nascosto" style="color:#7fb6ff">Remove the game data from this device</a></p>
+</div></div>
+<script src="immagini.js"></script>
+<script src="deposito.js"></script>
+<script src="tocco.js"></script>
+<script src="menu.js"></script>
+<script>
+'use strict';
+// Il gioco: come win_importa in port/gioco.c (l'eseguibile dev'essere quello del CD originale).
+var GIOCO = {
+  nome: 'ultimate-race-pro', cartella: 'ULTIM@TE RACE PRO', eseguibile: 'Ultim@te Race Pro.exe',
+  sha1: '0066faa7d4dd1ec4b1d4b3cfb575b7e6565e5678', dimensione: 1361920,
+  versione: 'the original CD release (executable of 10 March 1998)',
+  copia: ['BIN', 'BNK', 'DEC', 'Bmps', 'inter', 'CSIPS.TBS'],
+  richiesti: ['BIN/data.bin', 'CSIPS.TBS']
+};
+var AUDIO = '.audio/';                      // nel deposito: le tracce audio del CD (02.wav...)
+var parametri = new URLSearchParams(location.search);
+function el(id) { return document.getElementById(id); }
+function scrivi(t) { el('stato').textContent += t + '\n'; el('stato').scrollTop = 1e9; console.log(t); }
+function messaggio(t) { el('messaggio').textContent = t; }
+function mb(n) { return (n / 1048576).toFixed(0) + ' MB'; }
+
+var deposito = null, elenco = [];
+
+/* Per le prove: ?dati=URL prende i file da un server (cartella del CD con elenco.txt), senza deposito. */
+function depositoDaServer(url) {
+  return { persistente: true, daServer: true,
+    elenco: async function () {
+      var r = await fetch(url + 'elenco.txt');
+      if (!r.ok) throw new Error('elenco.txt: ' + r.status);
+      return (await r.text()).split('\n').map(function (x) { return x.trim(); }).filter(Boolean).map(function (p) { return { percorso: p, dimensione: 0 }; });
+    },
+    blob: async function (p) {
+      var r = await fetch(url + encodeURI(GIOCO.cartella + '/' + p).replace(/@/g, '%40'));
+      return r.ok ? r.blob() : null;
+    } };
+}
+
+function haIlGioco() {
+  var e = GIOCO.eseguibile.toLowerCase();
+  return elenco.some(function (v) { return v.percorso.toLowerCase() === e; });
+}
+
+function mostra() {
+  var pronto = haIlGioco();
+  el('gioca').classList.toggle('nascosto', !pronto);
+  el('scegli').classList.toggle('nascosto', pronto);
+  el('cambia').classList.toggle('nascosto', !pronto || !!deposito.daServer);
+  el('barra').style.display = 'none';
+  if (pronto) {
+    var tot = elenco.reduce(function (s, v) { return s + v.dimensione; }, 0);
+    var musica = elenco.some(function (v) { return v.percorso.indexOf(AUDIO) === 0; });
+    messaggio('Game data ready' + (tot ? ' (' + mb(tot) + (musica ? ', with music' : ', no music') + ')' : '') + '.' +
+              (deposito.persistente ? '' : ' It is kept only until this page is closed.'));
+  } else messaggio('');
+  el('dove').textContent = deposito.persistente
+    ? 'The files are copied into this browser\'s storage for this site (about 260 MB) and stay on this device. You choose them only once.'
+    : 'This page is not served over https (or the browser is in private mode), so the files cannot be kept: you will have to choose them again at every visit.';
+}
+
+async function importa(files) {
+  el('scegli').classList.add('nascosto');
+  el('avviso').textContent = '';
+  try {
+    messaggio('Reading...');
+    var r = await Immagini.daFile(files);
+    var exe = Immagini.trova(r.voci, GIOCO.eseguibile);
+    if (!exe) {       // CD senza nomi lunghi: l'eseguibile si riconosce dalla misura e dall'impronta
+      var candidati = r.voci.filter(function (v) { return /\.exe$/i.test(v.percorso) && v.dimensione === GIOCO.dimensione; });
+      for (var k = 0; k < candidati.length && !exe; k++)
+        if (await Immagini.sha1(await Immagini.tutto(candidati[k])) === GIOCO.sha1) exe = candidati[k];
+    }
+    if (!exe) throw new Error('"' + GIOCO.eseguibile + '" is not in there. Choose the game CD image, or a zip of the game folder.');
+    messaggio('Checking the game version...');
+    if (await Immagini.sha1(await Immagini.tutto(exe)) !== GIOCO.sha1)
+      throw new Error('This is a different version of the game. This port needs ' + GIOCO.versione + '.');
+    var base = exe.percorso.replace(/[^\/]*$/, ''), voci = [];
+    r.voci.forEach(function (v) {
+      if (v.percorso.slice(0, base.length).toLowerCase() !== base.toLowerCase()) return;
+      var rel = v.percorso.slice(base.length), primo = rel.split('/')[0].toLowerCase();
+      if (v === exe) rel = GIOCO.eseguibile;
+      else if (!GIOCO.copia.some(function (c) { return c.toLowerCase() === primo; })) return;
+      voci.push(Object.assign({}, v, { percorso: rel }));
+    });
+    GIOCO.richiesti.forEach(function (q) {
+      if (!Immagini.trova(voci, q)) throw new Error('The game file ' + q + ' is missing.');
+    });
+    r.audio.forEach(function (a) { voci.push(Object.assign({}, a, { percorso: AUDIO + a.percorso })); });
+    el('barra').style.display = 'block';
+    var ultimo = 0;
+    await deposito.importa(voci, function (fatti, totale) {
+      var ora = performance.now();
+      if (ora - ultimo < 100 && fatti < totale) return;
+      ultimo = ora;
+      el('barra').firstElementChild.style.width = (100 * fatti / totale).toFixed(1) + '%';
+      messaggio('Copying the game data: ' + mb(fatti) + ' of ' + mb(totale));
+    });
+    elenco = await deposito.elenco();
+  } catch (e) {
+    console.log(e);
+    el('avviso').textContent = String(e && e.message || e);
+    try { await deposito.svuota(); } catch (x) {}
+    elenco = [];
+  }
+  el('file').value = ''; el('cartella').value = '';
+  mostra();
+}
+
+el('file').onchange = function () { if (this.files.length) importa(this.files); };
+el('cartella').onchange = function () { if (this.files.length) importa(this.files); };
+if ('webkitdirectory' in el('cartella') && !matchMedia('(pointer: coarse)').matches) el('pulsante-cartella').classList.remove('nascosto');
+el('cambia').onclick = async function (e) {
+  e.preventDefault();
+  if (!confirm('Remove the game data from this device? Settings and records are kept.')) return;
+  await deposito.svuota(); elenco = []; mostra();
+};
+
+var Module = {
+  canvas: el('canvas'),
+  print: function (t) { console.log(t); },
+  printErr: function (t) { scrivi(t); },
+  onAbort: function (r) { scrivi('Stopped: ' + r); },
+  onExit: function () {
+    salva();
+    if (document.fullscreenElement) document.exitFullscreen().catch(function () {});
+    scrivi('The game has ended. Reload the page to play again.');
+  },
+  onRuntimeInitialized: function () { Module.pronto = true; if (Module.partito) avvia(); }
+};
+
+/* File a richiesta (winfinto_web.c): il gioco sta per cercare un file; se è nel deposito e non è
+ * ancora nel file system del programma, lo si copia ora e il gioco aspetta. */
+var daCaricare = {};                        // percorso nel file system, minuscolo -> { vero, percorso nel deposito }
+function mkdirP(p) {
+  var d = '';
+  p.split('/').filter(Boolean).forEach(function (x) { d += '/' + x; try { Module.FS.mkdir(d); } catch (e) {} });
+}
+async function carica(v) {
+  var b = await deposito.blob(v.percorso);
+  if (!b) { scrivi('Missing game file: ' + v.percorso); return; }
+  mkdirP(v.vero.replace(/\/[^\/]*$/, ''));
+  Module.FS.writeFile(v.vero, new Uint8Array(await b.arrayBuffer()), { canOwn: true });
+  Module.webFileCaricati = (Module.webFileCaricati || 0) + 1;
+}
+Module.webFile = function (radice, resto) {
+  var chiave = (radice + resto.replace(/\\/g, '/')).toLowerCase(), v = daCaricare[chiave];
+  if (!v) return null;
+  delete daCaricare[chiave];
+  return carica(v);
+};
+
+var salvataggio = false;
+function salva() {
+  if (salvataggio || !Module.scrittureMontate) return;
+  salvataggio = true;
+  Module.FS.syncfs(false, function () { salvataggio = false; });
+}
+
+// Si parte con un tocco: serve al browser per il suono e per lo schermo intero.
+el('start').onclick = function () {
+  el('via').classList.add('nascosto');
+  var e = document.documentElement;
+  if (e.requestFullscreen) e.requestFullscreen().then(function () {
+    if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(function () {});
+  }).catch(function () {});
+  if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(function () {});     // lo schermo non si spegne
+  Module.partito = true;
+  if (Module.pronto) avvia();
+};
+
+var avviato = false;
+async function avvia() {
+  if (avviato) return; avviato = true;
+  var FS = Module.FS, base = '/cd/' + GIOCO.cartella + '/';
+  try {
+    scrivi('Loading...');
+    var audio = false;
+    for (var k = 0; k < elenco.length; k++) {
+      var p = elenco[k].percorso;
+      if (p.indexOf(AUDIO) === 0) {             // la musica: il gioco la cerca in una cartella, serve subito
+        await carica({ vero: '/cd-audio/' + p.slice(AUDIO.length), percorso: p }); audio = true;
+      } else if (p.toLowerCase() === GIOCO.eseguibile.toLowerCase()) await carica({ vero: base + p, percorso: p });
+      else daCaricare[(base + p).toLowerCase()] = { vero: base + p, percorso: p };
+    }
+    // quello che il gioco scrive (impostazioni, record) resta nel browser
+    FS.mkdir('/scritture');
+    try {
+      FS.mount(FS.filesystems.IDBFS, {}, '/scritture');
+      await new Promise(function (fatto) { FS.syncfs(true, fatto); });
+      Module.scrittureMontate = true;
+      setInterval(salva, 15000);
+      document.addEventListener('visibilitychange', function () { if (document.hidden) salva(); });
+      addEventListener('pagehide', salva);
+    } catch (e) { console.log('IDBFS: ' + e); }
+    // il menu delle impostazioni (in HTML, menu.js) si apre dal gioco (Settings, ⚙ o Tab); con ?menu=1 anche prima. Il file resta nel browser
+    var argomenti = ['--mostra', '5', '--mhz', '2000', '--scritture', '/scritture', '--cd', '/cd', '--registro', '/registro.txt',
+                     '--impostazioni', '/scritture/impostazioni.txt'];
+    if (parametri.get('menu')) argomenti.push('--menu');
+    if (audio) argomenti.push('--cd-audio', '/cd-audio');
+    argomenti = argomenti.concat((parametri.get('opzioni') || '').split(' ').filter(Boolean)).concat([base + GIOCO.eseguibile]);
+    setTimeout(function () { el('stato').textContent = ''; }, 1500);
+    el('ingranaggio').classList.remove('nascosto');
+    await Module.callMain(argomenti);
+  } catch (e) {
+    scrivi('Error: ' + e);
+  }
+}
+// per le prove: il registro delle chiamate si legge da qui
+window.registro = function (n) { var t = Module.FS.readFile('/registro.txt', { encoding: 'utf8' }); return n ? t.slice(-n) : t; };
+
+(async function () {
+  if (!('Suspending' in WebAssembly))
+    el('avviso').textContent = 'This browser cannot run the game yet (it lacks WebAssembly JSPI). Use Chrome or Edge 137+, Samsung Internet 30+ or Firefox 153+.';
+  try {
+    deposito = parametri.get('dati') ? depositoDaServer(parametri.get('dati')) : await Deposito.apri(GIOCO.nome);
+    elenco = await deposito.elenco();
+  } catch (e) { el('avviso').textContent = String(e); deposito = deposito || new Deposito.InMemoria(); elenco = []; }
+  mostra();
+  // la pagina resta disponibile anche senza rete (serve https)
+  if ('serviceWorker' in navigator && !parametri.get('dati')) navigator.serviceWorker.register('sw.js').catch(function () {});
+})();
+
+// Tasti sullo schermo, solo sui dispositivi col tocco: in gara (immagini 3D) i comandi; fuori gara
+// solo SKIP, per tutto il filmato iniziale (e quello finale): lo dice il gioco con Module.onUrpFilmato.
+// Comandi predefiniti del gioco (colonna "mista"): Maiusc accelera, giù frena, frecce sterzano,
+// Ctrl freno a mano, Q e W marcia su e giù, Invio cambia vista. L'acceleratore preme anche la
+// freccia su, che accelera nella colonna "tastiera". Esc in gara apre il menu della gara, che
+// si usa con F1 e F2: quei due tasti compaiono dopo ESC.
+var pausa = false;
+function tastiPausa(si) { pausa = si; if (tasti) { tasti.vedi('f1', si); tasti.vedi('f2', si); } }
+var modoTasti = 'auto';
+try { modoTasti = localStorage.getItem('urp-tocco') || 'auto'; } catch (e) {}
+var tasti = Tocco.crea({ quando: '3d', mostra: modoTasti, pulsanti: [
+  { nome: 'sinistra', testo: '&#9664;', tasti: ['ArrowLeft'],  gruppo: 'sterzo', dove: { left: 3,  bottom: 4, w: 19, h: 26 } },
+  { nome: 'destra',   testo: '&#9654;', tasti: ['ArrowRight'], gruppo: 'sterzo', dove: { left: 24, bottom: 4, w: 19, h: 26 } },
+  { nome: 'gas',      testo: 'GAS',     tasti: ['ShiftLeft', 'ArrowUp'], gruppo: 'pedali', dove: { right: 3,  bottom: 4, w: 19, h: 36 } },
+  { nome: 'freno',    testo: 'BRAKE',   tasti: ['ArrowDown'],            gruppo: 'pedali', dove: { right: 24, bottom: 4, w: 18, h: 24 } },
+  { nome: 'manofreno', testo: 'HAND<br>BRAKE', tasti: ['ControlLeft'], dove: { right: 24, bottom: 31, w: 18, h: 12 } },
+  { nome: 'marciasu',  testo: 'G+',     tasti: ['KeyQ'],  dove: { right: 3, top: 30, w: 13, h: 11 } },
+  { nome: 'marciagiu', testo: 'G&minus;', tasti: ['KeyW'], dove: { right: 3, top: 43, w: 13, h: 11 } },
+  { nome: 'esc',       testo: 'ESC',    tasti: ['Escape'], dove: { left: 3, top: 30, w: 13, h: 11 }, premuto: function () { tastiPausa(!pausa); } },
+  { nome: 'vista',     testo: 'VIEW',   tasti: ['Enter'],  dove: { left: 3, top: 43, w: 13, h: 11 } },
+  { nome: 'f1',        testo: 'QUIT',   tasti: ['F1'],     dove: { left: 18, top: 30, w: 19, h: 11 }, nascosto: true,
+    premuto: function () { setTimeout(function () { tastiPausa(false); }, 500); } },
+  { nome: 'f2',        testo: 'RESTART', tasti: ['F2'],    dove: { left: 18, top: 43, w: 19, h: 11 }, nascosto: true,
+    premuto: function () { setTimeout(function () { tastiPausa(false); }, 500); } },
+  { nome: 'salta',     testo: 'SKIP',   tasti: ['Escape'], dove: { right: 3, top: 4, w: 18, h: 12 }, quando: '2d', nascosto: true }
+] });
+// Menu delle impostazioni e pagine del gioco (campionato) in HTML: menu.js di retro-tools. In fondo
+// al menu le voci della sola pagina: i tasti sullo schermo (automatici, sempre, mai).
+var menu = Menu.crea({
+  titoloPagina: 'This device',
+  vociPagina: [{ chiave: 'tocco', etichetta: 'On-screen buttons', valori: ['auto', 'si', 'no'],
+    nomi: ['automatic', 'always', 'never'], valore: modoTasti,
+    aiuto: 'Buttons to drive with the fingers. Automatic: only on phones and tablets, or after the first touch on the screen.',
+    cambia: function (v) { modoTasti = v; try { localStorage.setItem('urp-tocco', v); } catch (e) {} if (tasti) tasti.modo(v); } }],
+  prima: function () { if (tasti) { tasti.rilascia(); tasti.radice.style.visibility = 'hidden'; } el('ingranaggio').style.visibility = 'hidden'; },
+  dopo: function () { if (tasti) tasti.radice.style.visibility = ''; el('ingranaggio').style.visibility = ''; }
+});
+el('ingranaggio').addEventListener('click', function (e) { e.preventDefault(); menu.apri(); });
+el('ingranaggio').addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+// Durante i filmati: SKIP in vista per tutto il filmato, e niente ⚙ (il gioco intanto non apre il menu)
+Module.onUrpFilmato = function (si) {
+  el('ingranaggio').style.display = si ? 'none' : '';
+  if (tasti) tasti.vedi('salta', !!si);
+};
+if (tasti) {
+  var prima3d = Module.onWeb3d;
+  Module.onWeb3d = function (si) { if (!si) tastiPausa(false); else tasti.vedi('salta', false); if (prima3d) prima3d(si); };
+}
+</script>
+<script src="avvio.js"></script>
+</body>
+</html>

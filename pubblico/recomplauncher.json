@@ -1,0 +1,113 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Ultim@te Race Pro",
+  "repo": "Linobob/ultimate-race-pro-port",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Your Ultim@te Race Pro CD for Windows (March 1998 release): a .cue with its .bin files, an .iso, a .zip, or the CD folder",
+      "help": "Pick the .cue (not the .bin) to get the CD music too. The game's executable must be the one dated 10 March 1998.",
+      "formats": [
+        { "type": "file", "extensions": ["cue", "iso", "bin", "img", "zip"] },
+        { "type": "folder" }
+      ]
+    }
+  ],
+  "prepare": {
+    "label": "Game files and music from your CD, then the game code (built once on your PC, a few minutes)",
+    "program": ["Ultimate Race Pro.exe", "Ultimate_Race_Pro-Linux-x64.AppImage", "AppRun"],
+    "args": ["--dati={data}", "--prepara", "--importa={input:game}"],
+    "done": [
+      "{data}/cd/ULTIM@TE RACE PRO/Ultim@te Race Pro.exe",
+      "{data}/cd/ULTIM@TE RACE PRO/CSIPS.TBS",
+      "{data}/codice/impronta.txt"
+    ],
+    "keeps_copy": true
+  },
+  "start": {
+    "program": ["Ultimate Race Pro.exe", "Ultimate_Race_Pro-Linux-x64.AppImage", "AppRun"],
+    "args": ["--dati={data}"]
+  },
+  "saves": ["{data}/scritture", "{data}/impostazioni.txt"],
+  "folders": {
+    "game": [{ "path": "{data}/cd" }],
+    "logs": [{ "path": "{data}/logs" }]
+  },
+  "exit_codes": {
+    "10": "The game code isn't prepared yet. Press Set Up again on the game's page.",
+    "11": "The game code was prepared for another version. Press Set Up again on the game's page.",
+    "12": "Your copy of the game isn't the one this version needs (the March 1998 CD). Choose it again on the game's page."
+  },
+  "config": [{ "id": "main", "format": "ini", "file": [{ "path": "{data}/impostazioni.txt" }] }],
+  "settings": [
+    {
+      "id": "fullscreen", "label": "Full Screen", "group": "Display",
+      "help": "Alt+Enter switches while you play.",
+      "choices": [
+        { "label": "Off", "set": { "schermo-intero": "no" } },
+        { "label": "On", "set": { "schermo-intero": "si" } }
+      ],
+      "defaults": { "schermo-intero": "no" }
+    },
+    {
+      "id": "shape", "label": "Screen Shape", "group": "Display",
+      "choices": [
+        { "label": "Match Monitor", "set": { "formato": "auto" } },
+        { "label": "4:3", "set": { "formato": "4:3" } },
+        { "label": "16:10", "set": { "formato": "16:10" } },
+        { "label": "16:9", "set": { "formato": "16:9" } },
+        { "label": "21:9", "set": { "formato": "21:9" } },
+        { "label": "32:9", "set": { "formato": "32:9" } }
+      ],
+      "defaults": { "formato": "auto" }
+    },
+    {
+      "id": "vsync", "label": "Vertical Sync", "group": "Display",
+      "choices": [
+        { "label": "Off", "set": { "sincronia": "no" } },
+        { "label": "On", "set": { "sincronia": "si" } }
+      ],
+      "defaults": { "sincronia": "no" }
+    },
+    {
+      "id": "fps", "label": "Frame Rate Limit", "group": "Display",
+      "choices": [
+        { "label": "None", "set": { "fps-max": "0" } },
+        { "label": "30", "set": { "fps-max": "30" } },
+        { "label": "60", "set": { "fps-max": "60" } },
+        { "label": "120", "set": { "fps-max": "120" } },
+        { "label": "144", "set": { "fps-max": "144" } },
+        { "label": "165", "set": { "fps-max": "165" } },
+        { "label": "240", "set": { "fps-max": "240" } }
+      ],
+      "defaults": { "fps-max": "0" }
+    },
+    {
+      "id": "antialiasing", "label": "Antialiasing", "group": "Graphics",
+      "choices": [
+        { "label": "Off", "set": { "antialias": "0" } },
+        { "label": "2x", "set": { "antialias": "2" } },
+        { "label": "4x", "set": { "antialias": "4" } },
+        { "label": "8x", "set": { "antialias": "8" } }
+      ],
+      "defaults": { "antialias": "4" }
+    },
+    {
+      "id": "distance", "label": "Draw Distance", "group": "Graphics",
+      "help": "Maximum shows the track up to where the fog hides it.",
+      "choices": [
+        { "label": "As in 1998", "set": { "distanza": "originale" } },
+        { "label": "400 m", "set": { "distanza": "400" } },
+        { "label": "800 m", "set": { "distanza": "800" } },
+        { "label": "Maximum", "set": { "distanza": "massima" } }
+      ],
+      "defaults": { "distanza": "massima" }
+    }
+  ],
+  "system": {
+    "windows": { "version": "10.0.18362", "graphics": { "opengl": "3.0" } },
+    "linux": { "glibc": "2.34", "graphics": { "opengl": "3.0" } }
+  }
+}

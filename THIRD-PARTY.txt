@@ -15,7 +15,7 @@ SDL 2 (https://www.libsdl.org), zlib license
   as such, and must not be misrepresented as being the original software. 3. This
   notice may not be removed or altered from any source distribution.
 
-retro-tools (https://github.com/Linobob/retro-tools): the compatibility layer and the x86 translator
+retro-tools (https://github.com/Linobob/ultimate-race-pro-port, folder retro-tools): the compatibility layer and the x86 translator
 
   MIT License
   
