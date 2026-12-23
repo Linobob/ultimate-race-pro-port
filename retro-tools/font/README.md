@@ -1,19 +1,21 @@
-# font — font bitmap
+# font: bitmap fonts
 
-**Stato:** pronto. Font DejaVu Sans Bold 11 pixel con ASCII, Latin-1, Latin-2 e segni tipografici
-(329 caratteri). Usato dalla routine di testo del 3DO ([`sistemi/3do/testo3do.py`](../sistemi/3do/)).
+*[Italiano](README.it.md)*
 
-I font sono **file di testo**: si leggono e si ritoccano a mano con un editor qualsiasi, e su git si
-vede esattamente quale pixel è cambiato. Gli strumenti per usarli richiedono solo Python standard;
-solo la creazione da un font TrueType richiede Pillow.
+**Status:** ready. DejaVu Sans Bold at 11 pixels, with ASCII, Latin-1, Latin-2 and typographic signs (329 characters).
+The settings menu of the Windows compatibility layer uses it ([`sistemi/windows/`](../sistemi/windows/)).
 
-## Formato
+The fonts are **text files**: you can read them and touch them up in any editor, and git shows exactly which pixel
+changed. The tools that use them need only standard Python; only making a font from a TrueType file needs Pillow.
+Commands, options and the words in the file format are in Italian, explained here.
+
+## Format
 
 ```
 nome DejaVu Sans Bold 11 (bitmap)
 licenza ...
-altezza 14            righe di ogni glifo
-linea_base 11         riga della linea di base, contando dall'alto
+altezza 14            rows in each glyph
+linea_base 11         row of the baseline, counting from the top
 
 glifo U+00E8 è avanzamento 7 sinistra 0
 .......
@@ -25,64 +27,65 @@ glifo U+00E8 è avanzamento 7 sinistra 0
 ...
 ```
 
-Dopo la riga `glifo` vengono esattamente `altezza` righe: `#` = pixel acceso, `.` = spento.
-- `avanzamento`: di quanti pixel si sposta la penna dopo il carattere (gli strumenti aggiungono poi
-  la spaziatura, di solito 1 pixel);
-- `sinistra`: di quanto il disegno è spostato rispetto alla penna (può essere -1, per esempio nella "j").
+`nome` is the name, `licenza` the license, `altezza` the height, `linea_base` the baseline. The `glifo` (glyph) line is
+followed by exactly `altezza` rows: `#` = pixel on, `.` = off.
+- `avanzamento` (advance): how many pixels the pen moves after the character (the tools then add the spacing, usually
+  1 pixel);
+- `sinistra` (left): how far the drawing is shifted from the pen (it can be -1, for example in "j").
 
-Il disegno può essere più largo dell'avanzamento (lettere che "sporgono").
+The drawing can be wider than the advance (letters that stick out).
 
-## font.py — usare un font
+## font.py: using a font
 
 ```
 python3 font.py info FONT
-python3 font.py anteprima FONT "Testo di prova" prova.png [--scala 3] [--bordo]
-python3 font.py mancanti FONT FILE_DI_TESTO
+python3 font.py anteprima FONT "Sample text" sample.png [--scala 3] [--bordo]
+python3 font.py mancanti FONT TEXT_FILE
 ```
 
-| Comando | Cosa fa |
+| Command | What it does |
 |---|---|
-| `info` | nome, altezza, linea di base, numero di caratteri, licenza |
-| `anteprima` | disegna il testo in un PNG (ingrandito `--scala` volte; `--bordo` aggiunge il contorno nero) |
-| `mancanti` | elenca i caratteri di un file di testo (UTF-8) che il font non ha |
+| `info` | name, height, baseline, number of characters, license |
+| `anteprima` (preview) | draws the text to a PNG (enlarged `--scala` times; `--bordo` adds a black outline) |
+| `mancanti` (missing) | lists the characters of a text file (UTF-8) that the font doesn't have |
 
-Esempio: `python3 font.py mancanti dejavu-sans-bold-11.txt ../../nighttrap/lingue/de/disco1.json`
+Example: `python3 font.py mancanti dejavu-sans-bold-11.txt text.txt`
 
-Da Python:
+From Python:
 
 ```python
 from font import Font
 F = Font('dejavu-sans-bold-11.txt')
-F.larghezza('Già fatto')            # pixel (spaziatura 1)
-F.a_capo(testo, 270)                # righe che stanno in 270 pixel
-F.carattere('ŵ')                    # glifo, o la lettera senza accento, o '?'
+F.larghezza('Déjà vu')              # width in pixels (spacing 1)
+F.a_capo(text, 270)                 # lines that fit in 270 pixels
+F.carattere('ŵ')                    # glyph, or the letter without the accent, or '?'
 ```
 
-I caratteri che il font non ha vengono sostituiti dalla stessa lettera senza accento (se c'è),
-altrimenti da `?`.
+Characters that the font doesn't have are replaced by the same letter without the accent, if there is one, otherwise by `?`.
 
-## crea_da_ttf.py — creare un font da un TrueType (richiede Pillow)
+## crea_da_ttf.py: making a font from a TrueType file (needs Pillow)
 
 ```
-python3 crea_da_ttf.py FILE.ttf DIMENSIONE USCITA.txt [--insiemi ascii,latin1,latin2,tipografici]
+python3 crea_da_ttf.py FILE.ttf SIZE OUTPUT.txt [--insiemi ascii,latin1,latin2,tipografici]
                        [--nome "..."] [--licenza "..."]
 ```
 
-Disegna ogni carattere alla dimensione indicata senza antialias. Insiemi disponibili: `ascii`, `latin1`,
-`latin2`, `greco`, `cirillico`, `tipografici`. Il font creato si può ritoccare a mano.
+Draws every character at the given size without antialiasing. The sets for `--insiemi` are `ascii`, `latin1`, `latin2`,
+`greco` (Greek), `cirillico` (Cyrillic) and `tipografici` (typographic signs). `--nome` and `--licenza` set the name and the
+license text. You can touch up the result by hand.
 
-Il font del repository è stato creato così:
+The font in this repository was made like this:
 
 ```
 python3 crea_da_ttf.py /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf 11 dejavu-sans-bold-11.txt \
         --nome "DejaVu Sans Bold 11 (bitmap)" --licenza "derivato da DejaVu Sans Bold: ..."
 ```
 
-Attenzione alla licenza del font di partenza: va scritta in [`LICENZE.md`](LICENZE.md).
+Mind the license of the font you start from: it goes in [`LICENZE.md`](LICENZE.md).
 
-## Scelte
+## Design choices
 
-- 11 pixel (righe da 14) con bordo nero di 1 pixel: su uno schermo 320×240 è leggibile anche sul
-  televisore e su sfondi chiari. Provato a 10 pixel: più compatto ma meno leggibile.
-- Larghezza variabile: in una riga di 270 pixel stanno circa 40-45 caratteri (il font di sistema del 3DO,
-  a larghezza fissa e solo maiuscolo, ne faceva 29).
+- 11 pixels (14-pixel lines) with a 1-pixel black outline: readable on a 320×240 screen, even on a TV and on light
+  backgrounds. 10 pixels was tried too: more compact, but harder to read.
+- Variable width: a 270-pixel line holds about 40-45 characters (the 3DO's system font, fixed-width and uppercase only,
+  held 29).

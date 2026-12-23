@@ -1,137 +1,136 @@
-# La pagina di un gioco nel browser
+# A game's page in the browser
 
-Quattro file JavaScript, senza dipendenze, per la pagina che ospita un programma costruito con
-`winfinto.py costruisci --web` (vedi il [README del Windows finto](../README.md), "Nel browser").
-Servono a fare una pagina **indipendente**: chi gioca la apre dal telefono, sceglie una volta i
-file del suo CD e gioca con i tasti sullo schermo. Un esempio completo è la pagina di Ultim@te
-Race Pro (`port/web/index.html` del suo progetto).
+*[Italiano](README.it.md)*
 
-| File | Cosa fa |
+Four JavaScript files, with no dependencies, for the page that hosts a program built with `winfinto.py costruisci --web`
+(see "In the browser" in the [compatibility layer's README](../README.md)). They are for making a **self-contained** page:
+players open it on their phone, choose the files of their CD once, and play with buttons on the screen. The page of
+Ultim@te Race Pro is a complete example (`port/web/index.html` in its project). Names in the code are in Italian; each one
+is explained here.
+
+| File | What it does |
 |---|---|
-| `immagini.js` | Legge i file del gioco da quello che viene scelto: immagine del CD (`.iso`, oppure `.bin` con o senza `.cue`), `.zip`, cartella |
-| `deposito.js` | Tiene i file nel browser (memoria privata del sito, OPFS), così si scelgono una volta sola |
-| `tocco.js` | Tasti sullo schermo che premono i tasti della tastiera |
-| `menu.js` | Il menu delle impostazioni, quello durante il gioco, le pagine (`win_pagina`) e le schermate (`win_schermata`) del programma in HTML |
+| `immagini.js` ("images") | Reads the game's files from what the player chooses: a CD image (`.iso`, or `.bin` with or without a `.cue`), a `.zip`, a folder |
+| `deposito.js` ("storage") | Keeps the files in the browser (the site's private storage, OPFS), so they are chosen only once |
+| `tocco.js` ("touch") | On-screen buttons that press keyboard keys |
+| `menu.js` | The program's settings menu, in-game menu, pages (`win_pagina`) and screens (`win_schermata`), in HTML |
 
 ## immagini.js
 
 ```js
-var r = await Immagini.daFile(input.files);   // i File scelti da <input type="file" multiple>
-// r.tipo: 'iso' | 'bin' | 'zip' | 'cartella'
-// r.voci: [{ percorso: 'GIOCO/BIN/DATA.BIN', dimensione, blob }]   (oppure pezzi al posto di blob)
-// r.audio: tracce audio del CD, solo con il .cue: [{ traccia: 2, percorso: '02.wav', dimensione, blob }]
-var exe = Immagini.trova(r.voci, 'Gioco.exe');          // senza badare a maiuscole e cartelle
-var impronta = await Immagini.sha1(await Immagini.tutto(exe));
+var r = await Immagini.daFile(input.files);   // the Files chosen with <input type="file" multiple>
+// r.tipo (kind): 'iso' | 'bin' | 'zip' | 'cartella' (folder)
+// r.voci (entries): [{ percorso (path): 'GAME/BIN/DATA.BIN', dimensione (size), blob }]   (or pezzi instead of blob)
+// r.audio: the CD's audio tracks, only with the .cue: [{ traccia (track): 2, percorso: '02.wav', dimensione, blob }]
+var exe = Immagini.trova(r.voci, 'Game.exe');          // find: ignores case and folders
+var hash = await Immagini.sha1(await Immagini.tutto(exe));   // tutto: the whole file
 ```
 
-- ISO 9660, con i nomi lunghi Joliet quando ci sono (altrimenti i nomi corti, senza `;1`).
-- BIN a settori grezzi da 2352 byte, modo 1 e modo 2; senza `.cue` si legge solo la traccia dei dati.
-- Con il `.cue` (scelto insieme ai suoi `.bin`) le tracce audio diventano file WAV (`02.wav`...),
-  nella forma che vuole `--cd-audio`.
-- Zip senza compressione o con deflate (serve `DecompressionStream`: Chrome 103, Firefox 113); niente zip64.
-- Non copia niente: una voce ha `blob` (un pezzo del file scelto) oppure `pezzi`, una funzione che dà
-  un generatore asincrono di `Uint8Array` (per i BIN grezzi e gli zip compressi).
-- `Immagini.sha1` usa `crypto.subtle` dove c'è e una versione propria nelle pagine http.
+- ISO 9660, with the long Joliet names when there are any (otherwise the short names, without `;1`).
+- BIN with raw 2352-byte sectors, mode 1 and mode 2; without a `.cue` only the data track is read.
+- With the `.cue` (chosen together with its `.bin` files) the audio tracks become WAV files (`02.wav`...), in the form that
+  `--cd-audio` expects.
+- Zip files stored or compressed with deflate (needs `DecompressionStream`: Chrome 103, Firefox 113); no zip64.
+- It copies nothing: an entry has a `blob` (a slice of the chosen file) or `pezzi` ("pieces"), a function that gives an async
+  generator of `Uint8Array` (for raw BINs and compressed zips).
+- `Immagini.sha1` uses `crypto.subtle` where it exists, and its own version on http pages.
 
 ## deposito.js
 
 ```js
-var d = await Deposito.apri('nome-del-gioco');
-await d.importa(voci, function (fatti, totale, percorso) { ... });   // voci come sopra
-var elenco = await d.elenco();            // [{ percorso, dimensione }], vuoto se non c'è niente
-var b = await d.blob('bin/data.bin');     // senza badare alle maiuscole; null se manca
-await d.svuota();
+var d = await Deposito.apri('name-of-the-game');                      // open
+await d.importa(voci, function (done, total, path) { ... });          // entries as above
+var list = await d.elenco();              // [{ percorso, dimensione }], empty if there is nothing
+var b = await d.blob('bin/data.bin');     // ignores case; null if missing
+await d.svuota();                         // empty it
 ```
 
-- `d.persistente` dice se i file restano fra una visita e l'altra. Serve una pagina sicura (https o
-  localhost); altrimenti restano in memoria finché la pagina è aperta.
-- Un'importazione interrotta non lascia un deposito a metà: l'elenco si scrive solo alla fine.
-- Il deposito chiede al browser di non cancellare i dati (`navigator.storage.persist`).
+- `d.persistente` says whether the files stay between visits. That needs a secure page (https or localhost); otherwise they
+  stay in memory while the page is open.
+- An interrupted import doesn't leave a half-filled storage: the list is written only at the end.
+- It asks the browser not to delete the data (`navigator.storage.persist`).
 
-Per darli al programma senza caricarli tutti in memoria, la pagina definisce `Module.webFile`
-(file a richiesta, vedi il README del Windows finto): quando il programma cerca un file, la pagina lo
-prende dal deposito e lo scrive in `Module.FS`.
+To give the files to the program without loading them all into memory, the page defines `Module.webFile` (files on demand,
+see the compatibility layer's README): when the program looks for a file, the page takes it from the storage and writes it to
+`Module.FS`.
 
 ## tocco.js
 
 ```js
 Tocco.crea({ quando: '3d', pulsanti: [
-  { nome: 'sinistra', testo: '&#9664;', tasti: ['ArrowLeft'],  gruppo: 'sterzo', dove: { left: 3,  bottom: 4, w: 19, h: 26 } },
-  { nome: 'destra',   testo: '&#9654;', tasti: ['ArrowRight'], gruppo: 'sterzo', dove: { left: 24, bottom: 4, w: 19, h: 26 } },
-  { nome: 'gas',      testo: 'GAS',     tasti: ['ShiftLeft'],  dove: { right: 3, bottom: 4, w: 19, h: 36 } }
+  { nome: 'left',  testo: '&#9664;', tasti: ['ArrowLeft'],  gruppo: 'steering', dove: { left: 3,  bottom: 4, w: 19, h: 26 } },
+  { nome: 'right', testo: '&#9654;', tasti: ['ArrowRight'], gruppo: 'steering', dove: { left: 24, bottom: 4, w: 19, h: 26 } },
+  { nome: 'gas',   testo: 'GAS',     tasti: ['ShiftLeft'],  dove: { right: 3, bottom: 4, w: 19, h: 36 } }
 ] });
 ```
 
-- `tasti`: i codici dei tasti (`KeyboardEvent.code`) tenuti premuti finché il pulsante è premuto.
-  Oltre a frecce, lettere, cifre e F1–F12 vanno anche quelli del tastierino numerico (`Numpad0`–`Numpad9`),
-  che SDL riconosce dal `keyCode` 96–105: utili per i giochi che lo usano come joystick.
-- `dove`: posizione e misura in centesimi del lato corto della parte di schermo che si vede davvero
-  (non `vmin`: su iPhone conterebbe anche la parte sotto le barre del browser), fuori da tacca e
-  angoli arrotondati (`safe-area-inset`; la pagina deve avere `viewport-fit=cover`).
-- `gruppo`: fra i pulsanti dello stesso gruppo si passa facendo scorrere il dito.
-- `quando` (di tutti, in `crea`, o di un pulsante solo): `'3d'` si vede solo mentre il programma
-  disegna in 3D (`Module.onWeb3d`), `'2d'` solo quando non lo fa, `'sempre'`.
-- `nascosto: true`: il pulsante non si vede finché la pagina non chiama `vedi(nome, true)`
-  sull'oggetto restituito da `Tocco.crea` (per esempio F1 e F2 solo dopo Esc).
-- `premuto: function (nome)`: chiamata a ogni pressione.
-- Un tocco brevissimo tiene comunque il tasto premuto per 120 ms: i giochi leggono i tasti a ogni
-  immagine e altrimenti non lo vedrebbero.
-- `mostra`: `'auto'` (predefinito), `'si'` (sempre) o `'no'` (mai); `t.modo(...)` lo cambia in ogni
-  momento (per esempio da una voce del menu). `'auto'` li mostra sui dispositivi il cui puntatore
-  principale è il dito (`pointer: coarse`) e, sugli altri, dal primo tocco vero sullo schermo: non
-  basta `navigator.maxTouchPoints`, che molti PC dichiarano anche senza schermo tattile (prima i
-  tasti uscivano sul desktop). `?tocco=1` e `?tocco=0` nell'indirizzo valgono più di tutto.
-- `crea` rende sempre l'oggetto `{ radice, rilascia, vedi, modo, attivi }`, anche quando per ora i
-  tasti non si vedono.
+`pulsanti` are the buttons; for each one `nome` is its name and `testo` its label.
+
+- `tasti` (keys): the key codes (`KeyboardEvent.code`) held down while the button is pressed. Besides arrows, letters,
+  digits and F1–F12, the numeric keypad works too (`Numpad0`–`Numpad9`): SDL recognizes those from `keyCode` 96–105, which
+  helps with games that use the keypad as a joystick.
+- `dove` (where): position and size, in hundredths of the short side of the part of the screen that is really visible (not
+  `vmin`, which on iPhone would count the part under the browser's bars too), clear of the notch and rounded corners
+  (`safe-area-inset`; the page needs `viewport-fit=cover`).
+- `gruppo` (group): a finger can slide from one button to another of the same group.
+- `quando` (when; for all of them, in `crea`, or for one button): `'3d'` shows it only while the program draws in 3D
+  (`Module.onWeb3d`), `'2d'` only when it doesn't, `'sempre'` always.
+- `nascosto: true` (hidden): the button doesn't show until the page calls `vedi(nome, true)` on the object returned by
+  `Tocco.crea` (for example F1 and F2 only after Esc).
+- `premuto: function (nome)` (pressed): called at every press.
+- Even a very short tap keeps the key down for 120 ms: games read the keys once per frame and would miss it otherwise.
+- `mostra` (show): `'auto'` (default), `'si'` (always) or `'no'` (never); `t.modo(...)` changes it at any time, for example
+  from a menu item. `'auto'` shows the buttons on devices whose main pointer is a finger (`pointer: coarse`) and, on the
+  others, from the first real touch of the screen. `navigator.maxTouchPoints` isn't enough, because many PCs report it even
+  without a touch screen (the buttons used to appear on desktops). `?tocco=1` and `?tocco=0` in the address win over
+  everything.
+- `crea` always returns the object `{ radice, rilascia, vedi, modo, attivi }` (root, release, show, mode, active), even
+  when the buttons aren't showing yet.
+- Several fingers work at once. Keys are released if the page goes to the background.
 
 ## menu.js
 
 ```js
 var menu = Menu.crea({
   vociPagina: [{ chiave: 'tocco', etichetta: 'On-screen buttons', valori: ['auto', 'si', 'no'],
-                 nomi: ['automatic', 'always', 'never'], valore: 'auto', cambia: function (v) { tasti.modo(v); } }],
-  prima: function () { /* il menu si apre: per esempio nascondere i tasti sullo schermo */ },
-  dopo: function () { /* si chiude */ }
+                 nomi: ['automatic', 'always', 'never'], valore: 'auto', cambia: function (v) { keys.modo(v); } }],
+  prima: function () { /* the menu opens: for example, hide the on-screen buttons */ },
+  dopo: function () { /* it closes */ }
 });
-menu.apri();      // da un pulsante della pagina: il menu durante il gioco
+menu.apri();      // from a button on the page: the in-game menu
 ```
 
-- Se il programma ha un tema (`win_menu_tema`), ogni voce arriva con il suo `gruppo` e i dati con `tema`
-  (colori `#rrggbb`, `scacchi`, `sfondo` come immagine nella memoria del programma, `scritta` per il titolo):
-  il menu prende quei colori e quello sfondo, e se i gruppi sono più d'uno li mette a sinistra e le voci del
-  gruppo scelto a destra (uno sopra l'altro sotto i 560 pixel di larghezza), come il menu a gruppi del PC:
-  si parte dal primo gruppo, Invio, destra, A o un tocco entrano nelle voci, Esc o B tornano ai gruppi e dai
-  gruppi escono. Le `vociPagina` diventano un gruppo in più, `titoloPagina`.
-- `dati.azioni` (gruppo, etichetta, aiuto): le azioni del programma (`win_aggiungi_azione`), una riga con › in fondo
-  al gruppo; scelta, il menu si chiude con 100 + il suo numero. `dati.riapri` (il numero di un'azione, o -1): il menu
-  si apre già dentro quel gruppo, su quella riga.
-- `Module.webSchermata(dati)`: una schermata del programma (`win_schermata`): barre (pulsanti grandi), scelte
-  con ‹ valore › (con barra, lucchetto 🔓/🔒, o un campo di testo), immagine a destra, tabella, pulsanti in fondo.
-  Ogni cambio va al programma (`_web_schermata_valore`, `_testo`, `_conferma`), che fa i suoi conti; poi la
-  pagina rilegge lo stato e rimostra la schermata. Con `tasto` aspetta un tasto della tastiera (ne passa il
-  codice di Windows, da `KeyboardEvent.code`) e mostra un pulsante "Back". Rende come la schermata SDL: la
-  barra, `n_barre` + il pulsante, o `indietro`. Serve `HEAPU8` fra i metodi esportati (lo mette `winfinto.py --web`).
-- Su uno schermo basso (telefono in orizzontale, sotto i 500 pixel) righe e pulsanti si stringono.
-- Col mouse una riga si sceglie passandoci sopra (solo muovendolo: una riga rifatta sotto il puntatore fermo non
-  si prende la scelta).
-- Definisce `Module.webMenu` e `Module.webPagina`: il Windows finto li usa al posto del menu e delle
-  pagine disegnati con OpenGL (vedi "Nel browser" nel README del Windows finto). La pagina passa
-  `--menu` e `--impostazioni FILE` al programma come sul PC; il file conviene tenerlo in una cartella
-  salvata nel browser (IDBFS).
-- Ogni voce è una riga con `‹` e `›` (e un tocco sul valore va avanti); il nome mostra la spiegazione.
-  I pulsanti stanno sempre in fondo alla finestra, anche su un telefono in orizzontale.
-- `vociPagina`: voci che riguardano solo la pagina, in fondo al menu sotto `titoloPagina`; il valore lo
-  tiene la pagina (`cambia(v)`).
-- Tastiera: frecce, Invio, Esc (nel gioco riprende; in una pagina sceglie l'ultimo pulsante), Tab
-  riprende. Pad (API Gamepad): croce o levetta, A, B, Start. I tasti usati nel menu non arrivano al
-  programma.
-- Pagine (`win_pagina`): righe con colonne separate da tab, `*` in evidenza, `#` intestazione; una riga
-  senza colonne non allarga le altre.
-- `mostra`: `'auto'` (predefinito: solo sui dispositivi col tocco), `true`, `false`. Nell'indirizzo
-  `?tocco=1` li mostra comunque e `?tocco=0` li toglie.
-- Più dita insieme; i tasti si rilasciano se la pagina va in secondo piano.
+- If the program has a theme (`win_menu_tema`), each item arrives with its `gruppo` (group) and the data has a `tema` (theme:
+  `#rrggbb` colors, `scacchi` for a checkered strip, `sfondo` for a background image in the program's memory, `scritta` for the
+  title). The menu uses those colors and that background. If there is more than one group, groups go on the left and the
+  items of the chosen group on the right (one above the other below 560 pixels of width), like the PC's grouped menu. Focus
+  starts on the first group; Enter, right, A or a tap go into the items; Esc or B go back to the groups, and from the groups
+  they leave the menu. `vociPagina` (the page's own items) become one more group, `titoloPagina`.
+- `dati.azioni` (actions: group, label, help): the program's actions (`win_aggiungi_azione`), a row with › at the end of the
+  group. When one is chosen the menu closes with 100 + its number. `dati.riapri` (reopen: an action's number, or -1) opens the
+  menu already inside that group, on that row.
+- `Module.webSchermata(dati)`: one of the program's screens (`win_schermata`), with bars (large buttons), choices with
+  ‹ value › (with a bar, a padlock 🔓/🔒, or a text field), a picture on the right, a table, and buttons at the bottom. Every
+  change goes to the program (`_web_schermata_valore`, `_testo`, `_conferma`), which does its own sums; then the page reads
+  the state again and redraws the screen. With `tasto` (key) it waits for a key (and passes its Windows code, from
+  `KeyboardEvent.code`) and shows a "Back" button. It returns what the SDL screen returns: the bar, `n_barre` + the button, or
+  `indietro` (back). `HEAPU8` has to be among the exported methods (`winfinto.py --web` adds it).
+- On a short screen (a phone held sideways, below 500 pixels) rows and buttons get tighter.
+- With the mouse, a row is selected by passing over it, but only when the mouse moves: a row redrawn under a still pointer
+  doesn't take the selection.
+- It defines `Module.webMenu` and `Module.webPagina`: the compatibility layer uses them instead of the menu and pages drawn
+  with OpenGL (see "In the browser" in its README). The page passes `--menu` and `--impostazioni FILE` to the program as on the
+  PC; keep that file in a folder saved in the browser (IDBFS).
+- Each item is a row with `‹` and `›` (a tap on the value goes forward); its name shows the explanation. The buttons are
+  always at the bottom of the window, even on a phone held sideways.
+- `vociPagina`: items that concern only the page, at the end of the menu under `titoloPagina`; the page keeps the value
+  (`cambia(v)`, "change").
+- Keyboard: arrows, Enter, Esc (resumes during the game; on a page it chooses the last button), Tab resumes. Gamepad (Gamepad
+  API): D-pad or stick, A, B, Start. Keys used in the menu don't reach the program.
+- Pages (`win_pagina`): rows with columns separated by tabs, `*` for a highlighted row, `#` for a header; a row without columns
+  doesn't widen the others.
 
-## Prove
+## Tests
 
-`test/test_tool.py` (classe `TestPaginaWeb`) prova `immagini.js` e `deposito.js` con Node: zip, CUE,
-impronta, e ISO e BIN se c'è `pycdlib` (`pip install pycdlib`).
+`immagini.js` and `deposito.js` are tested with Node (zip, CUE, hash, and ISO and BIN with `pycdlib`). The tests are in the
+author's tools repository, not in this one.

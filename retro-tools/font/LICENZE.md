@@ -1,4 +1,4 @@
-# Licenze dei font
+# Licenze dei font / Font licenses
 
 ## dejavu-sans-bold-11.txt
 
@@ -6,6 +6,10 @@ Versione bitmap (11 pixel, senza antialias) di **DejaVu Sans Bold**, creata con 
 DejaVu deriva dai font Bitstream Vera: la licenza permette di usarlo, copiarlo e modificarlo,
 anche dentro altri programmi; le versioni modificate non devono chiamarsi "Bitstream" o "Vera".
 Testo completo della licenza (dal pacchetto Debian fonts-dejavu-core):
+
+Bitmap version (11 pixels, no antialiasing) of **DejaVu Sans Bold**, made with `crea_da_ttf.py`. DejaVu comes from
+the Bitstream Vera fonts: the license allows using, copying and changing it, inside other programs too; changed
+versions must not be called "Bitstream" or "Vera". Full text of the license (from the Debian package fonts-dejavu-core):
 
 ```
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/

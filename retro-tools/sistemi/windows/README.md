@@ -1,945 +1,851 @@
-# sistemi/windows — vecchi giochi Windows a 32 bit
+# sistemi/windows: old 32-bit Windows games
 
-**Stato:** lettura e ricognizione pronte; il Windows finto (`winfinto`) è in corso: con SDL2 e
-Glide su OpenGL fa girare Ultim@te Race Pro in una finestra, dal filmato iniziale fino alla gara
-in 3D, con mouse, tastiera, pad o joystick, suono e musica del CD; cresce con il port. Nati per quel gioco (Kalisto,
-1998), su cui sono stati provati; fuori da lì non sono ancora stati usati.
+*[Italiano](README.it.md)*
 
-| Tool | Cosa fa |
+**Status:** reading and surveying executables is ready. `winfinto`, a stand-in for Windows ("finto" means fake), is still
+growing with the port it was made for: with SDL2 and Glide on OpenGL it runs Ultim@te Race Pro (Kalisto, 1998) in a window,
+from the opening movie to the 3D race, with mouse, keyboard, gamepad or joystick, sound and CD music. These tools have been
+tested on that game only.
+
+Names, options and log messages are in Italian; this page explains each one.
+
+| Tool | What it does |
 |---|---|
-| `pe.py` [R][L] | Legge gli eseguibili PE a 32 bit (EXE e DLL): sezioni con permessi, funzioni importate, stringhe con indirizzo. |
-| `ricognizione_pe.py` [R] (dip.: objdump) | Ricognizione senza eseguire nulla: quantità di codice, funzioni di Windows usate, codice che si modifica da solo, librerie caricate a richiesta, metodi DirectX. |
-| `interfacce_directx.py` [R][L] | Tabelle dei metodi di DirectDraw, DirectSound, DirectInput, DirectPlay, per dare un nome a `call [reg+n]`; numero di argomenti di ogni metodo. |
-| `winfinto.py` [R][L] (dip. per `costruisci`: capstone, gcc) | Windows finto per il primo avvio di un programma tradotto in C con `cpu/x86/x86_a_c.py`: genera le funzioni importate, costruisce l'eseguibile di prova. |
-| `winfinto.h`, `winfinto.c`, `winfinto_base.c`, `winfinto_finestre.c`, `winfinto_directx.c`, `winfinto_cd.c` | Il Windows finto, in C (solo Linux x86-64). |
-| `winfinto_sdl.c` (dip.: SDL2, OpenGL) | Schermo, tastiera, mouse, pad e joystick, suono veri per il Windows finto: `costruisci --sdl`. |
-| `winfinto_glide.c` (dip.: SDL2, OpenGL) | Glide 2 (schede 3dfx Voodoo) su OpenGL: `costruisci --glide`. |
-| `win32_argomenti.txt`, `glide2x_argomenti.txt` | Quanti byte di argomenti toglie dallo stack ogni funzione: 5.994 di Windows, 131 di Glide 2. |
+| `pe.py` | Reads 32-bit PE executables (EXE and DLL): sections with permissions, imported functions, strings with their address. Also a library. |
+| `ricognizione_pe.py` ("PE survey"; needs objdump) | Surveys a program without running it: how much code there is, which Windows functions it uses, self-modifying code, libraries loaded on demand, DirectX methods. |
+| `interfacce_directx.py` ("DirectX interfaces") | Method tables for DirectDraw, DirectSound, DirectInput and DirectPlay, to put a name on `call [reg+n]`, with the number of arguments of each method. Also a library. |
+| `winfinto.py` (`costruisci` needs capstone and gcc) | Stand-in Windows for a program translated to C with `cpu/x86/x86_a_c.py`: generates the imported functions and builds the executable. Also a library. |
+| `winfinto.h`, `winfinto.c`, `winfinto_base.c`, `winfinto_finestre.c`, `winfinto_directx.c`, `winfinto_cd.c` | The stand-in Windows itself, in C. |
+| `winfinto_sdl.c` (needs SDL2, OpenGL) | Real screen, keyboard, mouse, gamepads, joysticks and sound: `costruisci --sdl`. |
+| `winfinto_glide.c` (needs SDL2, OpenGL) | Glide 2 (3dfx Voodoo cards) on OpenGL: `costruisci --glide`. |
+| `win32_argomenti.txt`, `glide2x_argomenti.txt` ("arguments") | How many bytes of arguments each function removes from the stack: 5,994 for Windows, 131 for Glide 2. |
 
-`pe.py`, `interfacce_directx.py` e `winfinto.py` (tranne il comando `costruisci`) usano solo la
-libreria standard di Python 3.
-`ricognizione_pe.py` ha bisogno di `objdump` (pacchetto **binutils**; su Linux Mint
-`sudo apt install binutils`) per disassemblare, oppure di un disassemblato già pronto (`--dis`).
-I file dei giochi non fanno parte del repository.
+`pe.py`, `interfacce_directx.py` and `winfinto.py` (except its `costruisci` command) use only Python 3's standard library.
+`ricognizione_pe.py` needs `objdump` to disassemble (the **binutils** package: `sudo apt install binutils`), or a disassembly
+made earlier (`--dis`). Game files are not part of the repository.
 
-## A cosa serve
+## What it's for
 
-Davanti a un gioco di cui non esistono i sorgenti, prima di decidere come portarlo (wrapper, stesso
-codice con grafica e audio sostituiti, ricompilazione statica, decompilazione, motore rifatto) servono
-alcune risposte: quanto codice c'è, quante funzioni di Windows vanno sostituite, se ci sono parti che
-una traduzione automatica non regge. `ricognizione_pe.py` le dà in un passaggio solo, leggendo il file.
+When a game's source code no longer exists, a few answers help to decide how to bring it to modern systems (a wrapper, the same
+code with graphics and sound replaced, static recompilation, decompilation, a new engine). How much code is there? How many
+Windows functions have to be replaced? Are there parts that an automatic translation can't handle? `ricognizione_pe.py`
+answers in one pass, by reading the file.
 
 ## pe.py
 
 ```
-python3 pe.py info GIOCO.EXE
-python3 pe.py import GIOCO.EXE [--dll DDRAW]
-python3 pe.py stringhe GIOCO.EXE [--cerca "glide|\.tga"] [--minimo 5]
+python3 pe.py info GAME.EXE
+python3 pe.py import GAME.EXE [--dll DDRAW]
+python3 pe.py stringhe GAME.EXE [--cerca "glide|\.tga"] [--minimo 5]
 ```
 
-- `info`: processore, data di compilazione, base, sezioni con dimensione in memoria e su file e
-  permessi (`L` leggibile, `S` scrivibile, `E` eseguibile), numero di funzioni importate per libreria.
-  Una sezione di codice scrivibile viene segnalata: è il primo indizio di codice che si modifica da solo.
-- `import`: ogni funzione importata con l'indirizzo della sua casella (quello che compare nel
-  disassemblato in `call DWORD PTR ds:0x...`). Le funzioni importate per numero escono come `#12`.
-- `stringhe`: stringhe ASCII con l'indirizzo virtuale, quello che il codice usa per citarle.
-  `--cerca` è un'espressione regolare, maiuscole e minuscole indifferenti.
+- `info`: processor, build date, base, sections with their size in memory and in the file and their permissions (`L` readable, `S`
+  writable, `E` executable), and the number of functions imported from each library. A writable code section is pointed out: it's
+  the first hint of self-modifying code.
+- `import`: every imported function with the address of its slot (the one that shows up in a disassembly as
+  `call DWORD PTR ds:0x...`). Functions imported by number appear as `#12`.
+- `stringhe` (strings): ASCII strings with their virtual address, the one the code uses to refer to them. `--cerca` (search) is a
+  regular expression that ignores case; `--minimo` is the minimum length.
 
-Legge solo PE a 32 bit; con un eseguibile DOS, a 16 bit o a 64 bit si ferma con un messaggio.
+It reads only 32-bit PE files; with a DOS, 16-bit or 64-bit executable it stops with a message.
 
-Come libreria:
+As a library:
 ```python
 from pe import PE
-p = PE.apri('GIOCO.EXE')
-for s in p.sezioni: print(s.nome, hex(s.indirizzo), s.dimensione)
+p = PE.apri('GAME.EXE')
+for s in p.sezioni: print(s.nome, hex(s.indirizzo), s.dimensione)   # sections: name, address, size
 p.importate            # {0x8ef424: ('KERNEL32.dll', 'GetProcAddress'), ...}
-p.posizione(0x533014)  # da indirizzo virtuale a posizione nel file
+p.posizione(0x533014)  # from virtual address to position in the file
 p.stringa_a(0x533014)  # 'GLIDE2X.DLL'
 ```
 
 ## ricognizione_pe.py
 
 ```
-python3 ricognizione_pe.py GIOCO.EXE [--salva-dis gioco.txt]
-python3 ricognizione_pe.py GIOCO.EXE --dis gioco.txt --interfacce
-python3 ricognizione_pe.py GIOCO.EXE --dis gioco.txt \
+python3 ricognizione_pe.py GAME.EXE [--salva-dis game.txt]
+python3 ricognizione_pe.py GAME.EXE --dis game.txt --interfacce
+python3 ricognizione_pe.py GAME.EXE --dis game.txt \
     --interfaccia "ds:0x590618=IDirectSound" --interfaccia "[esi+0x14]=IDirectDrawSurface" \
-    --escludi 0x471000-0x475700 --json ricognizione.json
+    --escludi 0x471000-0x475700 --json survey.json
 ```
 
-Opzioni:
-- `--salva-dis FILE` tiene il disassemblato (un file di testo grande: decine di MB per 1 MB di codice),
-  `--dis FILE` lo riusa le volte dopo senza rifarlo. Il comando equivalente è
-  `objdump -d -M intel --no-show-raw-insn GIOCO.EXE > gioco.txt`.
-- `--interfacce` aggiunge l'elenco delle chiamate a metodi di oggetti.
-- `--interfaccia SORGENTE=NOME` (ripetibile) dichiara di che tipo è l'oggetto tenuto in una variabile,
-  così i metodi escono con il loro nome. I nomi disponibili: `python3 interfacce_directx.py`.
-- `--escludi INIZIO-FINE` (ripetibile, esadecimale) ignora una zona di codice nell'elenco delle interfacce.
-- `--json FILE` scrive gli stessi risultati in JSON.
+Options:
+- `--salva-dis FILE` keeps the disassembly (a large text file: tens of MB for 1 MB of code), and `--dis FILE` uses it again without
+  redoing it. The equivalent command is `objdump -d -M intel --no-show-raw-insn GAME.EXE > game.txt`.
+- `--interfacce` (interfaces) adds the list of calls to methods of objects.
+- `--interfaccia SOURCE=NAME` (repeatable) declares the type of the object kept in a variable, so its methods get their names. To
+  see the available names: `python3 interfacce_directx.py`.
+- `--escludi START-END` (exclude; repeatable, hexadecimal) ignores an area of code in the list of interfaces.
+- `--json FILE` writes the same results as JSON.
 
-Che cosa stampa, nell'ordine:
+What it prints, in order:
 
-1. **Intestazione e sezioni**, come `pe.py info`.
-2. **Codice**: numero di istruzioni e di funzioni (quelle raggiunte da una `call` diretta: quelle chiamate
-   solo tramite puntatore non sono contate), poi quante istruzioni sono in virgola mobile x87, MMX,
-   privilegiate, non decodificate (dati in mezzo al codice), `pushad/popad` (tipiche dell'assembly
-   scritto a mano), e quante chiamate indirette e tabelle di salto ci sono.
-3. **Funzioni di Windows usate**: per ogni libreria, quante funzioni e quante volte il codice le cita.
-4. **Codice che si modifica da solo**: le istruzioni che scrivono a un indirizzo fisso dentro il codice.
-   Se il bersaglio cade *in mezzo* a un'istruzione il programma sta riscrivendo un operando; vengono
-   raggruppate per zona. Se cade all'inizio sono solo variabili tenute nella sezione del codice.
-5. **Caricate a richiesta**: le librerie nominate nel codice ma assenti dalle importate (`LoadLibrary`),
-   e i nomi passati a `GetProcAddress`. L'elenco dei nomi può contenere qualche intruso, perché prende
-   tutte le stringhe a forma di nome messe sullo stack nelle funzioni che usano `GetProcAddress`.
-6. **Chiamate a metodi di oggetti** (con `--interfacce`): per ogni variabile, gli spostamenti usati e
-   quante volte.
+1. **Header and sections**, like `pe.py info`.
+2. **Code**: the number of instructions and functions (those reached by a direct `call`; functions called only through a pointer
+   aren't counted), then how many instructions are x87 floating point, MMX, privileged or not decoded (data in the middle of the
+   code), how many `pushad/popad` there are (typical of hand-written assembly), and how many indirect calls and jump tables.
+3. **Windows functions used**: for each library, how many functions, and how many times the code refers to them.
+4. **Self-modifying code**: the instructions that write to a fixed address inside the code. If the target falls *in the middle* of
+   an instruction, the program is rewriting an operand; these are grouped by area. If it falls at the start, they are just
+   variables kept in the code section.
+5. **Loaded on demand**: libraries named in the code but missing from the imports (`LoadLibrary`), and the names passed to
+   `GetProcAddress`. The list of names may contain a few strangers, because it takes every string that looks like a name and is
+   pushed on the stack in functions that use `GetProcAddress`.
+6. **Calls to methods of objects** (with `--interfacce`): for each variable, the offsets used and how many times.
 
-### Dare un nome ai metodi DirectX
+### Naming DirectX methods
 
-Gli oggetti DirectX si usano così: `mov eax,[variabile]` / `mov ecx,[eax]` / `call [ecx+0x64]`.
-Il tool raggruppa queste chiamate per variabile, ma non sa di che tipo è l'oggetto: va capito guardando
-gli spostamenti (per esempio `+0x64` e `+0x80` insieme sono quasi sempre `Lock` e `Unlock` di una
-superficie DirectDraw) e la zona di codice, e poi dichiarato con `--interfaccia`.
+DirectX objects are used like this: `mov eax,[variable]` / `mov ecx,[eax]` / `call [ecx+0x64]`. The tool groups these calls by
+variable but doesn't know the type of the object. You work it out from the offsets (for example, `+0x64` and `+0x80` together are
+almost always `Lock` and `Unlock` on a DirectDraw surface) and from the area of code, then declare it with `--interfaccia`.
 
-Limiti:
-- la sorgente è il testo dell'operando (`ds:0x590618`, `[esi+0x14]`): due funzioni diverse possono usare
-  `[esi+0x14]` per oggetti diversi, quindi i tipi assegnati ai registri vanno controllati caso per caso;
-- sotto `?` finiscono le chiamate di cui non si vede da dove arriva l'oggetto (parametri, risultati
-  di altre funzioni);
-- le classi C++ del gioco hanno la stessa forma e compaiono insieme agli oggetti DirectX;
-- i conteggi sono per difetto: vengono viste solo le chiamate con la forma descritta sopra.
+Limits:
+- the source is the text of the operand (`ds:0x590618`, `[esi+0x14]`): two functions may use `[esi+0x14]` for different objects, so
+  types given to registers have to be checked case by case;
+- calls where you can't see where the object comes from (parameters, results of other functions) end up under `?`;
+- the game's own C++ classes look the same and appear together with the DirectX objects;
+- counts are on the low side: only calls in the form above are seen.
 
-## winfinto — far partire il codice tradotto
+## winfinto: getting the translated code to start
 
-Dopo aver tradotto in C il codice di un programma ([`cpu/x86/`](../../cpu/x86/)), resta da dargli
-un Windows: `winfinto` è un Windows finto fatto per **vedere che cosa chiede il programma**. Ogni
-funzione di Windows che il programma chiama viene registrata (nome, argomenti, risultato, indirizzo
-da cui arriva la chiamata) e passata a una versione scritta da noi, se c'è; altrimenti risponde 0 e
-nel registro compare come `FINTA`. Si parte, si legge dove il programma si ferma, si scrive la
-funzione che manca, si riparte. Non è un emulatore: il codice del programma è C compilato, e gira
-alla velocità di un programma normale.
+Once a program's code is translated to C ([`cpu/x86/`](../../cpu/x86/)), it still needs a Windows. `winfinto` is a stand-in
+Windows made to **see what the program asks for**. Every Windows function that the program calls is logged (name, arguments, result,
+address the call comes from) and passed to a version we wrote, if there is one; otherwise it answers 0 and the log marks it `FINTA`
+(fake). You start the program, read where it stops, write the missing function, and start again. It isn't an emulator: the program's
+code is compiled C and runs at the speed of a normal program.
 
 ```
-python3 winfinto.py costruisci GIOCO.EXE [mio1.c mio2.c] -o lavoro [--sdl | --glide] [--ingressi indirizzi.txt] [--libreria NOME]
-lavoro/avvio --cartella CARTELLA_DEL_GIOCO --registro registro.txt GIOCO.EXE
+python3 winfinto.py costruisci GAME.EXE [mine1.c mine2.c] -o lavoro [--sdl | --glide] [--ingressi addresses.txt] [--libreria NAME]
+lavoro/avvio --cartella GAME_FOLDER --registro log.txt GAME.EXE
 ```
 
-`costruisci` fa tutto: traduce il programma (ingresso, funzioni chiamate direttamente, probabili
-funzioni raggiunte da puntatori, più quelle di `--ingressi`), genera il file delle importate,
-compila e collega con i file `winfinto*.c` e con i file C del progetto. In `lavoro/` restano
-`tradotto.c`, `importate.c`, `non_tradotte.txt` (le funzioni chiamate che il traduttore non rende) e
-l'eseguibile `avvio`. La traduzione viene rifatta solo se cambiano l'eseguibile, gli ingressi o il
-traduttore: aggiungere una funzione di Windows costa pochi secondi.
+`costruisci` (build) does everything: it translates the program (entry point, directly called functions, functions probably reached
+through pointers, plus those in `--ingressi`), generates the file of the imports, and compiles and links with the `winfinto*.c`
+files and the project's own C files. `lavoro/` ("work") then holds `tradotto.c` (translated), `importate.c` (imports),
+`non_tradotte.txt` (functions that are called but that the translator can't do) and the executable `avvio` ("start"). The
+translation is redone only if the executable, the entry points or the translator change, so adding a Windows function takes a few
+seconds.
 
-| Comando | Cosa fa |
+| Command | What it does |
 |---|---|
-| `elenco GIOCO.EXE [--sorgenti mio.c ...]` | le funzioni importate, con il numero di argomenti e il file che le realizza (`-` se nessuno) |
-| `genera GIOCO.EXE -o importate.c [--libreria NOME]` | solo il file C delle importate |
-| `costruisci GIOCO.EXE -o CARTELLA [file.c ...]` | tutto, fino all'eseguibile `avvio`; `--sdl` per schermo e suono veri, `--glide` per la 3dfx su OpenGL, `--senza-puntatori`, `--ottimizza=-O2`; `--controlla-registri` per la diagnosi (vedi sotto); `--sdl-statica SDL2_CONFIG` collega dentro una SDL2 statica; `--windows` compila `avvio.exe` per Windows a 64 bit (con `--risorse FILE.rc` per l'icona). Vedi "Distribuire il programma" |
-| `tabella CARTELLA_DEI_DEF` | rifà `win32_argomenti.txt` dai file `.def` di mingw-w64 (`mingw-w64-crt/lib32`) |
+| `elenco GAME.EXE [--sorgenti mine.c ...]` (list) | the imported functions, with the number of arguments and the file that implements them (`-` if none) |
+| `genera GAME.EXE -o importate.c [--libreria NAME]` (generate) | only the C file of the imports |
+| `costruisci GAME.EXE -o FOLDER [file.c ...]` (build) | everything, up to the executable `avvio`. `--sdl` for real screen and sound, `--glide` for 3dfx on OpenGL, `--senza-puntatori` (without pointers), `--ottimizza=-O2` (optimize), `--controlla-registri` for diagnosis (see below). `--sdl-statica SDL2_CONFIG` links a static SDL2 inside; `--windows` builds `avvio.exe` for 64-bit Windows (with `--risorse FILE.rc` for the icon). See "Distributing the program" |
+| `tabella DEF_FOLDER` (table) | rebuilds `win32_argomenti.txt` from the `.def` files of mingw-w64 (`mingw-w64-crt/lib32`) |
 
-Opzioni di `avvio`:
+Options of `avvio`:
 
-| Opzione | Significato |
+| Option | Meaning |
 |---|---|
-| `--cartella DIR` | cartella del gioco, che il programma vede come `C:\GIOCO` (se manca: quella dell'eseguibile) |
-| `--scritture DIR` | dove finiscono i file che il programma crea o modifica, e il suo registro di sistema (`registro_windows.txt`); cercata per prima anche in lettura. La cartella del gioco non viene mai toccata. Senza, il programma non può scrivere e le impostazioni si perdono all'uscita |
-| `--cd DIR[=NOME]` | collega `DIR` come unità CD `D:`, con quel nome di volume |
-| `--fotogrammi DIR` | salva in `DIR` le immagini che il programma manda allo schermo (file `.ppm`, solo quelle diverse dalla precedente, al massimo 300) |
-| `--registro FILE` | registro delle chiamate in un file invece che sullo schermo |
-| `--mostra N` | ogni funzione compare nel registro al massimo N volte (20; 0 = sempre): senza, un `GetTickCount` chiamato un milione di volte lo riempie |
-| `--limite N`, `--secondi S` | si ferma dopo N chiamate a Windows o dopo S secondi |
-| `--fps-finti N` | per le prove: in 3D l'orologio del programma avanza di 1/N di secondo a ogni immagine (vedi "Immagini al secondo") |
-| `--mhz N` | velocità del processore che il programma vede con `rdtsc` (300, un Pentium II del 1998). Alcuni giochi la misurano all'avvio per stimare le prestazioni o scegliere il dettaglio |
-| `--zitto` | solo il riepilogo finale |
+| `--cartella DIR` (folder) | the game's folder, which the program sees as `C:\GIOCO` (by default, the executable's folder) |
+| `--scritture DIR` (writes) | where the files that the program creates or changes go, together with its registry (`registro_windows.txt`); it's also searched first when reading. The game's folder is never touched. Without this option the program can't write, and its settings are lost on exit |
+| `--cd DIR[=NAME]` | connects `DIR` as CD drive `D:`, with that volume name |
+| `--fotogrammi DIR` (frames) | saves in `DIR` the images that the program sends to the screen (`.ppm` files, only those that differ from the previous one, 300 at most) |
+| `--registro FILE` (log) | writes the log of calls to a file instead of the screen |
+| `--mostra N` (show) | each function appears in the log at most N times (20; 0 = always): without it, a `GetTickCount` called a million times would fill the log |
+| `--limite N`, `--secondi S` (limit, seconds) | stops after N calls to Windows or after S seconds |
+| `--fps-finti N` (fake fps) | for testing: in 3D the program's clock moves forward by 1/N of a second at every frame (see "Frames per second") |
+| `--mhz N` | processor speed that the program sees with `rdtsc` (300, a Pentium II of 1998). Some games measure it at startup to estimate performance or choose the level of detail |
+| `--zitto` (quiet) | only the final summary |
 
-Una riga del registro:
+A line of the log (`da` means "from"):
 
 ```
 KERNEL32.dll!CreateFileA("\GIOCO\BIN\DATA.BIN", 0x80000000, 1, 0xe1ff4d0, 3, 0x80, 0) = 0x108   [da 0x4f5dbb]
 IDirectDraw2::SetDisplayMode(0x14163230, 0x280, 0x1e0, 0x10, 0, 0) = 0x0   [da 0x4d02b8]   FINTA
 ```
 
-Gli argomenti che puntano a un testo vengono mostrati come testo. `^` davanti a una riga vuol dire
-che le righe rientrate sopra sono successe dentro quella chiamata (messaggi alla finestra, chiamate
-di ritorno nel programma). Alla fine c'è il riepilogo: quante volte è stata chiamata ogni funzione,
-con le finte per prime. Quando il programma si ferma male (memoria non valida, funzione non
-tradotta, tempo scaduto) il messaggio dice l'ultima chiamata a Windows, i registri e **la pila delle
-funzioni del programma**, con i loro indirizzi originali: le funzioni tradotte sono funzioni C col
-nome `f_indirizzo`, quindi la pila del nostro processo è quella del programma.
+Arguments that point to text are shown as text. A `^` in front of a line means that the indented lines above it happened inside
+that call (messages to the window, callbacks into the program). At the end there is a summary of how many times each function was
+called, fake ones first. When the program stops badly (invalid memory, untranslated function, time out) the message gives the last
+call to Windows, the registers and **the stack of the program's functions**, with their original addresses: the translated functions
+are C functions named `f_address`, so our process's stack is the program's stack.
 
-**Registri sporchi.** Le funzioni compilate conservano EBX, ESI, EDI ed EBP: chi le chiama ci tiene
-valori per tutto il tempo (indirizzi, contatori). Se una funzione scritta a mano, o una tradotta male,
-ne lascia uno cambiato, il programma si ferma molto dopo e altrove (per esempio con "chiamata
-all'indirizzo 0x85e5, che non è codice del programma"). Per trovarla:
+**Dirty registers.** Compiled functions preserve EBX, ESI, EDI and EBP: their callers keep values there the whole time (addresses,
+counters). If a hand-written function, or a badly translated one, leaves one changed, the program stops much later and somewhere
+else (for example with "call to address 0x85e5, which isn't the program's code"). To find the culprit:
 
 ```
-python3 winfinto.py costruisci GIOCO.EXE file.c ... -o lavoro --controlla-registri
+python3 winfinto.py costruisci GAME.EXE file.c ... -o lavoro --controlla-registri
 ```
 
-Dopo ogni chiamata a una funzione del programma i quattro registri vengono confrontati con prima, e
-ogni caso nuovo finisce nel registro una volta sola:
+After every call to one of the program's functions the four registers are compared with their earlier values, and each new case goes
+into the log once ("function 0x401020, returning to 0x40100b, changed ESI"):
 
 ```
 REGISTRI: la funzione 0x401020 (ritorno a 0x40100b) ha cambiato ESI: EBX 0->0 ESI 7->9 EDI 0->0 EBP 0->0
 ```
 
-Il programma va un po' più lento e la traduzione si rifà (con l'opzione e senza). Qualche caso è
-voluto: le librerie C di quegli anni hanno pezzi di funzione che il chiamante rimette a posto (in
-Ultim@te Race Pro, `fmod` passa per 0x4fa8f7, che cambia EBX). Un progetto può scrivere una sua
-`x86_registri_cambiati()` per saltarli.
+The program runs a bit slower, and the translation is redone (both when adding and when removing the option). Some cases are
+intentional: C libraries of the time have pieces of functions whose caller puts things right (in Ultim@te Race Pro, `fmod` goes
+through 0x4fa8f7, which changes EBX). A project can write its own `x86_registri_cambiati()` to skip them.
 
-**La guardia.** Altre volte i registri tornano giusti e a essere rovinato è un posto della memoria
-(per esempio quello dove una funzione ha messo da parte ESI sulla pila): chi lo riprende trova un
-valore sbagliato, e nessuna riga `REGISTRI:` dice di chi è la colpa. Con la stessa opzione, una
-funzione del progetto può mettere quel posto sotto guardia:
+**The guard.** Other times the registers come back right and what gets ruined is a place in memory, for example where a function saved
+ESI on the stack. Whoever takes it back finds a wrong value, and no `REGISTRI:` line says who did it. With the same option, one of the
+project's functions can put that place under guard:
 
 ```c
-x86_guardia = indirizzo; x86_guardia_valore = M32(indirizzo);   /* 0 in x86_guardia = niente guardia */
+x86_guardia = address; x86_guardia_valore = M32(address);   /* 0 in x86_guardia = no guard */
 ```
 
-Prima e dopo ogni chiamata (anche a Windows) i quattro byte vengono confrontati, e il registro dice
-la funzione più interna in cui sono cambiati, con le parole intorno:
+Before and after every call (calls to Windows too) the four bytes are compared, and the log names the innermost function in which they
+changed, with the words around them ("0x402000 was 2040 and is now 9, inside function 0x401020"):
 
 ```
 GUARDIA: 0x402000 valeva 2040 e ora vale 9, dentro la funzione 0x401020 (ritorno a 0x401005), ESP ...; intorno: ...
 ```
 
-"prima di chiamare" invece di "dentro" vuol dire che è cambiato nel corpo della funzione che contiene
-quel ritorno, tra una chiamata e l'altra. Senza `--controlla-registri` le due variabili ci sono ma
-nessuno le guarda. Un progetto può scrivere una sua `x86_guardia_cambiata()`.
+"prima di chiamare" (before calling) instead of "dentro" (inside) means that it changed in the body of the function that contains that
+return address, between one call and the next. Without `--controlla-registri` the two variables exist but nobody looks at them. A
+project can write its own `x86_guardia_cambiata()`.
 
-### Scrivere una funzione di Windows
+### Writing a Windows function
 
-In un file C qualsiasi del progetto, passato a `costruisci`:
+In any of the project's C files, passed to `costruisci`:
 
 ```c
 #include "winfinto.h"
 
-WIN(ADVAPI32, RegOpenKeyExA)          /* a[0] è il primo argomento, il risultato va in EAX */
+WIN(ADVAPI32, RegOpenKeyExA)          /* a[0] is the first argument, the result goes in EAX */
 {
-    win_log("chiave del registro: %s", S(a[1]));
-    return 2;                         /* "non trovata" */
+    win_log("registry key: %s", S(a[1]));
+    return 2;                         /* "not found" */
 }
-WIN(IDirectDraw2, WaitForVerticalBlank) { return 0; }    /* metodo di un oggetto: a[0] è l'oggetto */
-WIN(GLIDE2X, grBufferSwap)            { return 0; }      /* libreria caricata a richiesta */
-void f_4d4780(void) { EAX = 1; ESP += 4; }               /* una funzione del gioco scritta a mano */
+WIN(IDirectDraw2, WaitForVerticalBlank) { return 0; }    /* method of an object: a[0] is the object */
+WIN(GLIDE2X, grBufferSwap)            { return 0; }      /* library loaded on demand */
+void f_4d4780(void) { EAX = 1; ESP += 4; }               /* a function of the game, written by hand */
 
-void f_4a0810_originale(void);                           /* una funzione tradotta, ritoccata: */
-void f_4a0810(void)                                      /* riceve tutte le chiamate, anche quelle */
-{                                                        /* dentro il codice tradotto */
-    M32(ESP + 4) = 343;                                  /* cambia il primo argomento sullo stack */
-    f_4a0810_originale();                                /* la versione tradotta (toglie lei il ritorno) */
+void f_4a0810_originale(void);                           /* a translated function, retouched: */
+void f_4a0810(void)                                      /* it gets every call, even those */
+{                                                        /* inside the translated code */
+    M32(ESP + 4) = 343;                                  /* change the first argument on the stack */
+    f_4a0810_originale();                                /* the translated version (it removes the return address) */
 }
 ```
 
-`costruisci` trova da solo le `f_XXXXXX` scritte nei file del progetto: quelle che il traduttore
-sa tradurre diventano `f_XXXXXX_originale`, e `f_XXXXXX` un loro sinonimo debole che la versione
-del progetto sostituisce (la traduzione si rifà quando l'elenco cambia).
+`costruisci` finds the `f_XXXXXX` functions in the project's files by itself. Those that the translator can handle become
+`f_XXXXXX_originale`, and `f_XXXXXX` a weak alias of them that the project's version replaces (the translation is redone when the list
+changes).
 
-Gli argomenti li toglie dallo stack `winfinto`, secondo le tabelle `*_argomenti.txt` (per le
-funzioni) e `interfacce_directx.py` (per i metodi). `P(a)` e `S(a)` trasformano un indirizzo del
-programma in un puntatore (la memoria è agli stessi indirizzi), `M32(a)` legge e scrive. Le
-funzioni di `winfinto*.c` sono deboli: scriverne una con `WIN` nel progetto sostituisce la nostra.
-Altro che serve spesso (tutto in `winfinto.h`): `win_chiama_guest()` per chiamare una funzione del
-programma (callback), `win_alloca()` per memoria che il programma può vedere, `win_registra()` per
-aggiungere a mano una funzione ottenibile con `GetProcAddress`, `win_crea_oggetto()` per un oggetto
-con i metodi di un'interfaccia DirectX, `win_progetto_inizio()` chiamata prima dell'avvio.
+`winfinto` removes the arguments from the stack, following the `*_argomenti.txt` tables (for functions) and `interfacce_directx.py`
+(for methods). `P(a)` and `S(a)` turn one of the program's addresses into a pointer, `M32(a)` reads and writes. The functions in
+`winfinto*.c` are weak: writing one with `WIN` in the project replaces ours. Other things that are often useful, all in `winfinto.h`:
+`win_chiama_guest()` calls one of the program's functions (callbacks), `win_alloca()` allocates memory the program can see,
+`win_registra()` adds by hand a function that `GetProcAddress` can return, `win_crea_oggetto()` creates an object with the methods of a
+DirectX interface, and `win_progetto_inizio()` is called before the program starts.
 
-### Che cosa c'è già
+### What is already there
 
-| File | Contenuto |
+| File | Contents |
 |---|---|
-| `winfinto.c` | caricamento del PE all'indirizzo originale, caselle delle importate con indirizzi finti, stack e blocco del thread (`FS`), registro, memoria dinamica sotto i 4 GB, percorsi dei file senza distinzione fra maiuscole e minuscole, maniglie, oggetti finti, processore finto (`rdtsc`, `cpuid`: Pentium II a 300 MHz) |
-| `winfinto_base.c` | quello che serve al runtime di Visual C++ per arrivare a `WinMain` (versione, riga di comando, ambiente, pagine di codice, heap), tempo, file, ricerca di file, file mappati, unità e volumi, librerie a richiesta, registro di sistema su un file di testo; joystick di WINMM (`joyGetPosEx`, `joyGetDevCapsA`, `joyGetPos`) |
-| `winfinto_finestre.c` | finestre senza schermo: classe, creazione con i messaggi iniziali, coda dei messaggi, sveglie (`SetTimer`); stato di tastiera e mouse (fermi, se nessuno li aggiorna); `MessageBoxA` scrive il messaggio nel registro e risponde OK |
-| `winfinto_directx.c` | `DirectDrawCreate`, `DirectSoundCreate`, `DirectInputCreateA`; una scheda video finta (modi a 8 e 16 bit, 8 MB); superfici in memoria con `Lock`, `Blt`, `BltFast`, `Flip`, colore chiave; tastiera e joystick di DirectInput (`EnumDevices`, formato dei dati del programma, intervallo e zona morta degli assi); buffer del suono con volume, bilanciamento e frequenza, e il mescolatore che li suona; all'ultimo `Release` i pixel di una superficie e i dati di un suono tornano liberi (un gioco che ricarica le immagini dei menu a ogni partita altrimenti riempie la memoria in poche partite), mentre l'oggetto resta, vuoto: `Lock` risponde che è perso; DirectPlay assente; Direct3D assente |
-| `winfinto_impostazioni.c` | impostazioni in un file di testo (`--impostazioni`), voci del menu iniziale dello strato e del progetto |
-| `winfinto_menu.c` | facoltativo (`--sdl`): il menu iniziale delle impostazioni (`--menu`) |
-| `winfinto_cd.c` | la musica del CD (`mciSendStringA` con `cdaudio`) suonata da file WAV o da un'immagine BIN/CUE (`--cd-audio`) |
-| `winfinto_sdl.c` | facoltativo (`--sdl`): la finestra vera, OpenGL, ridimensionabile con le proporzioni giuste. Mostra la superficie principale (16 bit), trasforma tastiera e mouse in messaggi e stato, legge pad e joystick, suona il mescolatore a 44.100 Hz. Alt+Invio: schermo intero. Chiudere la finestra manda `WM_CLOSE`; la seconda volta si esce comunque |
+| `winfinto.c` | loading the PE at its original address, import slots with fake addresses, stack and thread block (`FS`), log, dynamic memory below 4 GB, file paths that ignore case, handles, fake objects, fake processor (`rdtsc`, `cpuid`: a 300 MHz Pentium II) |
+| `winfinto_base.c` | what the Visual C++ runtime needs to reach `WinMain` (version, command line, environment, code pages, heap), time, files, file search, mapped files, drives and volumes, libraries on demand, a registry kept in a text file; WINMM joysticks (`joyGetPosEx`, `joyGetDevCapsA`, `joyGetPos`) |
+| `winfinto_finestre.c` (windows) | windows without a screen: class, creation with the initial messages, message queue, timers (`SetTimer`); keyboard and mouse state (still, if nobody updates it); `MessageBoxA` writes the message to the log and answers OK |
+| `winfinto_directx.c` | `DirectDrawCreate`, `DirectSoundCreate`, `DirectInputCreateA`; a fake video card (8 and 16-bit modes, 8 MB); surfaces in memory with `Lock`, `Blt`, `BltFast`, `Flip`, color key; DirectInput keyboard and joystick (`EnumDevices`, the program's own data format, axis range and dead zone); sound buffers with volume, pan and frequency, and the mixer that plays them. At the last `Release` a surface's pixels and a sound's data are freed (otherwise a game that reloads its menu pictures at every race fills the memory in a few races), while the object stays, empty: `Lock` answers that it's lost. No DirectPlay and no Direct3D |
+| `winfinto_impostazioni.c` (settings) | settings in a text file (`--impostazioni`), menu items of the layer and of the project |
+| `winfinto_menu.c` | optional (`--sdl`): the settings menu, pages and screens |
+| `winfinto_cd.c` | CD music (`mciSendStringA` with `cdaudio`), played from WAV files or from a BIN/CUE image (`--cd-audio`) |
+| `winfinto_sdl.c` | optional (`--sdl`): the real window, with OpenGL, which can be resized and keeps the right proportions. It shows the primary surface (16-bit), turns keyboard and mouse into messages and state, reads gamepads and joysticks, and plays the mixer at 44,100 Hz. Alt+Enter: full screen. Closing the window sends `WM_CLOSE`; the second time, the program exits anyway |
 
-Il programma vede un Windows 98 con il gioco in `C:\GIOCO`, lingua italiana, 64 MB di memoria.
+The program sees a Windows 98 with the game in `C:\GIOCO`, Italian language, and 64 MB of memory.
 
-### Glide su OpenGL
+### Glide on OpenGL
 
-Con `costruisci --glide` (comprende `--sdl`; serve anche `libgl-dev`) le funzioni di `GLIDE2X.DLL`
-disegnano davvero, con OpenGL 2.1, nella stessa finestra dei menu. La libreria GLIDE2X viene
-aggiunta da sola fra quelle caricate a richiesta. Come funziona:
+With `costruisci --glide` (which includes `--sdl`; it also needs `libgl-dev`) the functions of `GLIDE2X.DLL` really draw, with OpenGL
+2.1, in the same window as the menus. The GLIDE2X library is added by itself to those loaded on demand. How it works:
 
-- **Vertici.** Glide riceve coordinate dello schermo e 1/w; a OpenGL si passano moltiplicate per w,
-  così texture e nebbia restano corrette in prospettiva. Il vertice è di 60 byte (Glide 2.x, due
-  unità texture); `win_glide_tmu = 3` per i programmi compilati con un SDK più vecchio. Il valore
-  786432 che alcuni giochi aggiungono a x e y per arrotondarle viene tolto.
-- **Profondità.** In modo w (`grDepthBufferMode(2)`) la profondità è 1 − 1/w, crescente con la
-  distanza; in modo z il valore 1/z così com'è. Le funzioni di confronto restano quelle del gioco.
-- **Colori.** `grColorCombine` e `grAlphaCombine` sono rese da uno shader con le formule della
-  scheda (funzione, fattore, locale, altro, inversione); `guColorCombineFunction` e `guAlphaSource`
-  vi si appoggiano come nella Glide vera. Test dell'alfa, chiave di colore e nebbia a tabella (64
-  valori in funzione di w, con `guFogGenerateExp`) sono nello stesso shader.
-- **Texture.** La memoria della scheda è simulata (4 MB): `grTexDownloadMipMap` ci copia i byte,
-  `grTexSource` li converte in una texture OpenGL la prima volta e poi la riusa. Formati: 332, 8332,
-  565, 1555, 4444, alfa, intensità, alfa-intensità.
-- **Scrittura diretta** (`grLfbLock`, per le schermate di caricamento): un buffer riempito con un
-  valore di riempimento; allo sblocco i pixel scritti vengono disegnati sopra l'immagine.
-- **Triangoli in lotti.** La Glide riceve i poligoni uno per uno; disegnarli uno per uno costava una
-  chiamata a OpenGL ciascuno (con 7 auto in vista, in Ultim@te Race Pro, 2.400 per immagine). Qui si
-  raccolgono e si disegnano insieme, nello stesso ordine, finché non cambia qualcosa per OpenGL: in
-  quel gioco circa 20 disegni per immagine. Per arrivarci: lo stato reimpostato uguale non conta;
-  le due fusioni che il gioco alterna a ogni poligono, opaca e "alfa, 1 − alfa", diventano una
-  sola (nei poligoni opachi lo shader mette l'alfa a 1); fino a 15 texture restano legate insieme,
-  sulle unità 1-15, e ogni vertice dice quale usa. Mipmap e filtro anisotropico restano quelli di
-  ogni texture. Nel registro, ogni 5 secondi: "in media N triangoli e M disegni per immagine". Per
-  confronto, `WINFINTO_LOTTI=0` nell'ambiente torna a un disegno per poligono.
-- **Diagnosi di un'immagine (F11).** Quando un difetto si vede solo sul computer di chi gioca (una scritta o un
-  modello che spariscono), con **F11** in 3D la prossima immagine finisce nel registro: una riga "Glide F11" per ogni
-  gruppo di poligoni con lo stesso stato e la stessa texture, nell'ordine in cui il programma li manda, con quanti
-  sono (e quanti ne toglie il verso delle facce), dove stanno sullo schermo (x, y), a che distanza (w), con che alfa,
-  e lo stato (combinazioni di colore e alfa, fusione, test dell'alfa, profondità, nebbia, chiave, costante). Così si
-  vede se il pezzo che manca il programma l'ha mandato, e come. Finché la finestra 3D è aperta F11 non arriva al programma.
-- **Memoria delle texture, nel registro.** Il programma vede 4 MB, come le schede del tempo; quando ne carica di nuove il registro dice
-  ogni 5 secondi "N texture caricate in M immagini, fino a 0x...": tante a ogni immagine vuol dire che la memoria non gli
-  basta e le ricarica di continuo. `WINFINTO_TEXTURE_MB=1` (2, 3) nell'ambiente gliene dà meno, per le prove.
+- **Vertices.** Glide gets screen coordinates and 1/w. They are passed to OpenGL multiplied by w, so textures and fog stay correct in
+  perspective. A vertex is 60 bytes (Glide 2.x, two texture units); set `win_glide_tmu = 3` for programs built with an older SDK. The
+  value 786432 that some games add to x and y to round them is removed.
+- **Depth.** In w mode (`grDepthBufferMode(2)`) depth is 1 − 1/w, growing with distance; in z mode it's the 1/z value as it is. The
+  comparison functions are the game's own.
+- **Colors.** `grColorCombine` and `grAlphaCombine` are done by a shader with the card's formulas (function, factor, local, other,
+  invert); `guColorCombineFunction` and `guAlphaSource` build on them, as in the real Glide. The alpha test, the color key and table fog
+  (64 values as a function of w, with `guFogGenerateExp`) are in the same shader.
+- **Textures.** The card's memory is simulated (4 MB): `grTexDownloadMipMap` copies the bytes there, and `grTexSource` converts them to
+  an OpenGL texture the first time and then reuses it. Formats: 332, 8332, 565, 1555, 4444, alpha, intensity, alpha-intensity.
+- **Direct writes** (`grLfbLock`, for loading screens): a buffer filled with a marker value; at unlock, the pixels that were written are
+  drawn over the image.
+- **Triangles in batches.** Glide gets polygons one at a time, and drawing them one at a time cost one OpenGL call each (2,400 per frame
+  in Ultim@te Race Pro, with 7 cars in view). Here they are collected and drawn together, in the same order, until something changes
+  for OpenGL: about 20 draws per frame in that game. To get there, state set again to the same value doesn't count; the two blend modes
+  that the game alternates at every polygon, opaque and "alpha, 1 − alpha", become one (for opaque polygons the shader sets alpha to 1);
+  and up to 15 textures stay bound together, on units 1-15, with each vertex saying which one it uses. Mipmaps and anisotropic filtering
+  remain those of each texture. Every 5 seconds the log says "in media N triangoli e M disegni per immagine" (on average N triangles and
+  M draws per frame). For comparison, `WINFINTO_LOTTI=0` ("batches") in the environment goes back to one draw per polygon.
+- **Diagnosing a frame (F11).** When a defect shows up only on a player's computer (some text or a model disappears), **F11** in 3D writes
+  the next frame to the log: one "Glide F11" line for each group of polygons with the same state and texture, in the order the program
+  sends them. It says how many there are (and how many are culled), where they are on the screen (x, y), how far (w), with what alpha, and
+  the state (color and alpha combine, blending, alpha test, depth, fog, key, constant). That shows whether the program sent the missing
+  piece, and how. While the 3D window is open, F11 doesn't reach the program.
+- **Texture memory, in the log.** The program sees 4 MB, like the cards of the time. When it loads new textures the log says every 5
+  seconds "N texture caricate in M immagini, fino a 0x..." (N textures loaded in M frames, up to 0x...). Many at every frame means that the
+  memory isn't enough and it keeps reloading them. `WINFINTO_TEXTURE_MB=1` (2, 3) in the environment gives it less, for testing.
 
-Non ci sono ancora: due unità texture insieme (si usa la prima), palette, livelli di mipmap del
-gioco (si usa il più grande; con `--mipmap` gli altri li fa OpenGL), lettura dello schermo. Le funzioni di Glide non scritte restano
-finte e compaiono nel registro. Con `--fotogrammi` si salva un'immagine 3D al secondo.
+Not there yet: two texture units at once (the first one is used), palettes, the game's own mipmap levels (the largest is used; with
+`--mipmap` OpenGL makes the others), reading back the screen. Glide functions that aren't written stay fake and appear in the log. With
+`--fotogrammi` one 3D frame per second is saved.
 
-### Schermo e suono veri
+### Real screen and sound
 
-Con `costruisci --sdl` (serve SDL2 e OpenGL: `sudo apt install libsdl2-dev libgl-dev`) il
-programma gira in una finestra. Gli strati sono separati da pochi agganci deboli, che un progetto può anche riscrivere
-per conto suo (un'altra libreria, OpenGL): `win_strato_inizio()` prima dell'avvio,
-`win_schermo_mostra()` ogni volta che c'è un'immagine da mostrare, `win_eventi()` chiamata spesso
-per raccogliere tastiera e mouse, `win_mescola_suono()` da chiamare dal thread dell'audio. Per
-provare senza schermo né scheda audio: `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy`; per
-registrare il suono su file: `SDL_AUDIODRIVER=disk SDL_DISKAUDIOFILE=suono.raw`.
+With `costruisci --sdl` (needs SDL2 and OpenGL: `sudo apt install libsdl2-dev libgl-dev`) the program runs in a window. The layers meet
+at a few weak hooks, which a project can also rewrite (for another library, for example): `win_strato_inizio()` before the program
+starts, `win_schermo_mostra()` whenever there is an image to show, `win_eventi()`, called often to collect keyboard and mouse, and
+`win_mescola_suono()`, to call from the audio thread. To test without a screen or a sound card:
+`SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy`. To record the sound to a file: `SDL_AUDIODRIVER=disk SDL_DISKAUDIOFILE=sound.raw`.
 
-### Impostazioni e menu iniziale
+### Settings and the start menu
 
-`--impostazioni FILE` legge le impostazioni da un file di testo, una riga `chiave = valore`. Le
-chiavi che sono anche opzioni (`formato`, `schermo-intero`, `sincronia`, `fps-max`, `mostra-fps`,
-`cd-volume`, `cd-audio`, `niente-pad`, `pad-zona-morta`, `pad-acceleratore`, `mhz`) valgono come
-l'opzione; le altre sono del progetto, che le legge con `win_impostazione("chiave")`. Vince la riga
-di comando, poi il file, poi il valore predefinito.
+`--impostazioni FILE` reads the settings from a text file, one `key = value` per line. Keys that are also options (`formato`,
+`schermo-intero`, `sincronia`, `fps-max`, `mostra-fps`, `cd-volume`, `cd-audio`, `niente-pad`, `pad-zona-morta`, `pad-acceleratore`,
+`mhz`) work like the option. The others belong to the project, which reads them with `win_impostazione("key")`. The command line wins,
+then the file, then the default value.
 
-Con `--menu` (e `--sdl`), prima di partire si apre un menu nella stessa finestra: una riga per voce,
-il suo valore da scorrere, una spiegazione, i pulsanti Gioca ed Esci. Tastiera (frecce, Invio,
-Esc), mouse (clic sulla metà destra del valore = valore dopo, sulla metà sinistra, dal "<" a metà strada verso il ">", o tasto destro = valore prima; nel browser lo stesso per un tocco sul valore) e pad (croce, A, B, Start). Ogni
-cambio vale subito (forma, schermo intero...); con Gioca le impostazioni si scrivono nel file. Il
-testo usa il carattere bitmap di `font/` (DejaVu Sans Bold 11), che `costruisci` trasforma in C.
+With `--menu` (and `--sdl`) a menu opens in the same window before the program starts: one row per item, its value to scroll through, an
+explanation, and the Play and Quit buttons. It works with the keyboard (arrows, Enter, Esc), the mouse (a click on the right half of the
+value = next value; on the left half, from the "<" to midway towards the ">", or a right click = previous value; in the browser the
+same with a tap on the value) and a gamepad (D-pad, A, B, Start). Every change applies at once (shape, full screen...); Play writes the
+settings to the file. The text uses the bitmap font in `font/` (DejaVu Sans Bold 11), which `costruisci` turns into C.
 
-Il progetto aggiunge le sue voci e cambia i predefiniti in `win_progetto_impostazioni()`:
+The project adds its own items and changes the defaults in `win_progetto_impostazioni()`:
 
 ```c
 void win_progetto_impostazioni(void)
 {
-    win_menu_titolo = "Il mio gioco";
-    win_voce_predefinita("formato", "auto");
-    win_aggiungi_voce("dettaglio", "Dettaglio", "pieno|originale", "sempre pieno|come nel 1998", "pieno",
-                      "Spiegazione che compare sotto le voci.");
+    win_menu_titolo = "My game";
+    win_voce_predefinita("formato", "auto");             /* default value of an item */
+    win_aggiungi_voce("detail", "Detail", "full|original", "always full|as in 1998", "full",
+                      "Explanation shown under the items.");   /* key, label, values, their names, default, help */
 }
 ```
 
-**Menu a gruppi, con un tema.** Con `win_menu_tema` (colori dello sfondo, delle barre, del riquadro e delle
-scritte: vedi `win_tema` in `winfinto.h`) il menu, iniziale e durante il gioco, mostra a sinistra una barra
-per gruppo e a destra le voci del gruppo scelto. Le voci dello strato hanno già il loro gruppo (Display,
-Graphics, Sound, Controls); quelle del progetto vanno in "Game", o dove dice `win_voce_gruppo(chiave, gruppo)`.
-Senza tema il menu resta l'elenco di sempre. Il tema può portare anche uno **sfondo** e un **carattere** a immagine
-(`sfondo`, `carattere`: RGBA in memoria, per esempio letti dai dati del programma quando ci sono; prima il menu usa
-sfumatura e carattere suoi) e un titolo suo (`scritta_titolo`). Il carattere a immagine si ingrandisce di un numero
-intero di volte, i colori del testo lo moltiplicano (bianco = com'è). Su e giù scorrono gruppi, voci e pulsanti; destra, Invio o A su
-un gruppo entrano nelle sue voci; Esc o B dalle voci tornano ai gruppi, dai gruppi escono. Il fuoco parte dal primo gruppo. Nel browser gruppi, colori e sfondo vanno alla pagina (`menu.js`), con lo stesso giro fra gruppi e voci (gruppi a sinistra, voci a destra; uno sopra l'altro su uno schermo stretto); il carattere a immagine no: lì il testo è quello della pagina.
+**Grouped menu, with a theme.** With `win_menu_tema` (colors of the background, bars, panel and text: see `win_tema` in `winfinto.h`) the
+menu, at the start and during the game, shows a bar for each group on the left and the items of the chosen group on the right. The
+layer's items already have their group (Display, Graphics, Sound, Controls); the project's go in "Game", or where
+`win_voce_gruppo(key, group)` says. Without a theme the menu stays a plain list. The theme can also carry a picture **background** and a
+picture **font** (`sfondo`, `carattere`: RGBA in memory, for example read from the program's data once it's there; until then the menu uses
+its own gradient and font) and a title of its own (`scritta_titolo`). The picture font is enlarged a whole number of times, and the text
+colors multiply it (white = as it is). Up and down move through groups, items and buttons; right, Enter or A on a group go into its items;
+Esc or B go back from the items to the groups, and from the groups they leave the menu. The focus starts on the first group. In the
+browser, groups, colors and background go to the page (`menu.js`), which moves between groups and items in the same way (groups on the
+left, items on the right; one above the other on a narrow screen). The picture font doesn't: the page uses its own text.
 
-**Azioni.** `win_aggiungi_azione(gruppo, etichetta, aiuto, funzione)` mette in fondo a un gruppo una riga che non è
-un valore ma apre qualcosa del progetto (una sua schermata: i comandi del gioco, per esempio). Si vede solo nel menu
-durante il gioco (prima il programma non c'è ancora). Scelta la riga (Invio, destra, A, clic o tocco), il menu si
-chiude rendendo 100 + il numero dell'azione, `win_menu_gioco` fa girare `funzione` e riapre il menu sulla stessa riga:
-niente menu uno dentro l'altro, e nel browser nessuna chiamata che si sospende a metà. Dentro `funzione`,
-`win_schermata_mostra` funziona anche se il menu è stato aperto in gara (il gioco è già fermo: non lo ferma di nuovo).
-Se il menu è stato aperto a metà di una chiamata del programma a Windows, `funzione` deve lasciare i registri com'erano.
+**Actions.** `win_aggiungi_azione(group, label, help, function)` puts a row at the end of a group that isn't a value but opens something of
+the project's (a screen of its own, such as the game's controls). It shows only in the in-game menu, because earlier the program isn't
+there yet. When the row is chosen (Enter, right, A, a click or a tap) the menu closes and returns 100 + the number of the action,
+`win_menu_gioco` runs `function` and reopens the menu on the same row. That way there are no menus inside menus, and in the browser no call
+that suspends halfway. Inside `function`, `win_schermata_mostra` works even if the menu was opened during a race (the game is already
+stopped, and isn't stopped again). If the menu was opened in the middle of one of the program's calls to Windows, `function` has to leave
+the registers as they were.
 
-**Dai menu del programma.** `win_menu_impostazioni()` apre lo stesso menu (con le azioni) da una schermata del programma,
-fuori dal gioco vero e proprio: un solo pulsante, **Back** (o Esc), che torna lì; niente "Resume" e "Quit game".
-`win_togli_valore(chiave, valore)` toglie una scelta che al progetto non serve dall'elenco di una voce (per esempio
-"as the game" da "Screen shape"); il file delle impostazioni si legge dopo, quindi un valore tolto ma ancora salvato lo
-cambia il progetto in `win_progetto_inizio` con `win_imposta`.
+**From the program's menus.** `win_menu_impostazioni()` opens the same menu (with the actions) from one of the program's own screens,
+outside the game proper. It has a single button, **Back** (or Esc), which returns there, with no "Resume" and "Quit game".
+`win_togli_valore(key, value)` removes from an item a choice that the project doesn't need (for example "as the game" from "Screen
+shape"). The settings file is read later, so the project changes a value that was removed but is still saved in `win_progetto_inizio`,
+with `win_imposta`.
 
-La riga in basso del menu di Tab ("Paused: ... Some changes apply from the next race.") è `win_menu_pausa`: un progetto in
-cui tutto vale subito la cambia in `win_progetto_impostazioni()`.
+The line at the bottom of the Tab menu ("Paused: ... Some changes apply from the next race.") is `win_menu_pausa`. A project where
+everything applies at once changes it in `win_progetto_impostazioni()`.
 
-Durante una partita il pulsante "Quit game" del menu di Tab può uscire solo dalla partita: `win_menu_partita()` dà il
-nome ("Quit Race") o NULL fuori da una partita, e `win_menu_esci_partita()` la chiude, a menu chiuso (nel browser lo stesso).
+During a match, the "Quit game" button of the Tab menu can leave just the match: `win_menu_partita()` gives its name ("Quit Race"), or
+NULL outside a match, and `win_menu_esci_partita()` ends it once the menu is closed (the same in the browser).
 
-**Mouse e ritaglio.** Con `win_gl_ritaglio` solo una parte dell'immagine 3D riempie la finestra, e il mouse la segue com'è sullo
-schermo. Se il programma disegna già cursore e pulsanti schiacciati dentro quella parte (il modo panoramico di Ultim@te
-Race Pro), `win_gl_ritaglio_mouse_intero(1)`: la parte di finestra del ritaglio vale per il mouse tutta l'immagine del
-programma, e il cursore disegnato segue quello vero fino ai bordi.
+**Mouse and cropping.** With `win_gl_ritaglio` only a part of the 3D image fills the window, and the mouse follows it as it appears on the
+screen. If the program already draws its cursor and buttons squeezed into that part (the panoramic mode of Ultim@te Race Pro), use
+`win_gl_ritaglio_mouse_intero(1)`: for the mouse, the cropped part of the window then counts as the program's whole image, and the drawn
+cursor follows the real one up to the edges.
 
-**Schermate del progetto.** `win_schermata_mostra()` mostra, con lo stesso stile e il programma fermo, una
-schermata descritta dal progetto (`win_schermata` in `winfinto.h`): barre da scegliere (un menu), scelte con
-i loro valori in un riquadro (‹ valore ›, con una funzione chiamata a ogni cambio), un'immagine a destra,
-pulsanti in basso. Con una tabella che cambia lunghezza (`righe_tabella`: spazio per almeno tante righe) la schermata resta della stessa misura. Il riquadro dell'immagine ha sempre la stessa misura (4:3), così la schermata non si sposta quando l'immagine cambia: l'immagine ci sta dentro intera, in mezzo, sul nero. Si ingrandisce a pixel netti se è piccola (fino a 128 di larghezza), liscia se è più grande, sia nel menu SDL sia nella pagina del browser (dove il riquadro è largo 240 pixel). Una scelta può essere invece un testo da scrivere (`testo`, `testo_max`: lettere dalla
-tastiera, Backspace cancella, Invio passa alla riga dopo; dal pad non si scrive). Una scelta può avere un lucchetto
-(`lucchetto`: 1 aperto, 2 chiuso; da chiuso sinistra e destra non cambiano il valore; Invio, A o un clic sul lucchetto
-chiamano `conferma` della schermata, che decide) e una barra sotto il valore (`barra`: piena per scelto/(n-1), e il
-valore si ferma agli estremi invece di fare il giro). Con `tasto` la schermata aspetta un tasto e ne rende il codice di Windows (per scegliere i tasti di un gioco).
-Con `pad` aspetta un elemento del pad (vedi sotto, "Elementi del pad"): conta solo un elemento visto prima lasciato e poi premuto (il pulsante A con cui si è scelta la riga non vale finché non si lascia); Esc o il tasto Guide lasciano stare. Nel browser lo stesso con il Gamepad API (disposizione "standard").
-Sotto le scelte può stare una tabella da leggere (`tabella`: righe con le colonne divise da tabulazioni, la prima fa
-da intestazione). Si usa con tastiera, mouse e pad come il menu. Serve a rifare i menu di un gioco: il
-progetto mostra le sue schermate, poi scrive le scelte nella memoria del programma e gli fa eseguire le sue
-azioni. Il suono del programma non va in pausa (la musica dei suoi menu continua). Rende la barra o il pulsante scelto; -1 se non si può mostrare (senza tema, senza SDL, o nel browser senza `Module.webSchermata`). Nel browser la schermata è HTML (vedi "Schermate in HTML" sotto).
+**The project's own screens.** `win_schermata_mostra()` shows a screen described by the project (`win_schermata` in `winfinto.h`), in the
+same style and with the program stopped. It can have bars to choose from (a menu), choices with their values in a panel (‹ value ›, with a
+function called at every change), a picture on the right, and buttons at the bottom.
 
-**Senza menu all'avvio.** `win_menu_iniziale = 0` in `win_progetto_impostazioni()`: con `--dati` il menu non
-si apre più da solo prima del programma (resta la pagina di importazione, se i dati mancano); si apre con
-Tab, con `win_apri_menu()` o con `--menu` (da lì si arriva anche a "Import data").
+- `righe_tabella` (table rows) reserves space for at least that many rows, so a screen whose table changes length keeps its size.
+- The picture's frame always has the same size (4:3), so the screen doesn't move when the picture changes; the picture fits inside, whole,
+  in the middle, on black. In very wide windows the frame shrinks to stay above the buttons. Small pictures (up to 128 wide) are enlarged
+  with sharp pixels and larger ones smoothly, both in the SDL menu and in the browser's page (where the frame is 240 pixels wide).
+- A choice can be text to type instead (`testo`, `testo_max`: letters from the keyboard, Backspace deletes, Enter goes to the next row; you
+  can't type with a gamepad).
+- A choice can have a padlock (`lucchetto`: 1 open, 2 closed). When it's closed, left and right don't change the value; Enter, A or a click
+  on the padlock call the screen's `conferma` (confirm), which decides. It can also have a bar under the value (`barra`: filled to
+  chosen/(n-1)), and then the value stops at the ends instead of wrapping around.
+- With `tasto` (key) the screen waits for a key and returns its Windows code, for choosing a game's keys. With `pad` it waits for a gamepad
+  element (see "Gamepad elements" below). Only an element seen released and then pressed counts, so the A button that chose the row doesn't
+  until it's let go; Esc or the Guide button cancel. The browser does the same with the Gamepad API ("standard" layout).
+- Under the choices there can be a table to read (`tabella`: rows with columns separated by tabs; the first one is the header).
 
+Screens work with keyboard, mouse and gamepad, like the menu. They are for remaking a game's menus: the project shows its screens, then
+writes the choices into the program's memory and makes it run its own actions. The program's sound isn't paused, so its menu music goes
+on. The function returns the bar or button chosen, or -1 if the screen can't be shown (no theme, no SDL, or in the browser without
+`Module.webSchermata`). In the browser the screen is HTML (see "Screens in HTML" below).
 
-**Durante il gioco** il menu si apre con **Tab** (o con il tasto Guide del pad), con i pulsanti
-"Resume" e "Quit game"; Tab o Start tornano al gioco da ovunque, Esc (o B) dai gruppi o dai pulsanti
-(dalle voci di un gruppo torna prima ai gruppi). Il programma è fermo: l'orologio che
-vede (`GetTickCount`, `QueryPerformanceCounter`, `rdtsc`, la musica del CD) non va avanti
-(`win_pausa_us`, `win_orologio_us()`), il suono è in pausa, lo stato di OpenGL si salva e si
-rimette (anche a metà di un'immagine 3D). Dopo il menu restano premuti solo i tasti tenuti già
-prima e ancora giù; gli altri si rilasciano. Lo stesso per il pad: i pulsanti e la croce premuti nel
-menu (A per "Resume", per esempio) il programma non li vede finché non si lasciano.
-Alt+Invio, nel gioco o nel menu, cambia anche la voce "Full screen" (e il file delle impostazioni):
-chiuso il menu, la finestra resta com'è. Le voci si applicano subito come nel menu iniziale; poi
-si chiama `win_progetto_impostazioni_cambiate()` (facoltativa) perché il progetto riapplichi le
-sue. Un progetto il cui gioco usa Tab può spegnerlo: `win_menu_in_gioco = 0`. Un progetto può anche aprirlo da sé con
-`win_apri_menu()`, per esempio da una voce dei menu del gioco: si apre al prossimo giro degli eventi, come con Tab. Nel browser il menu
-c'è se la pagina sa mostrarlo in HTML (`Module.webMenu`, vedi `web/menu.js`); se no Tab arriva al programma.
+**No menu at startup.** With `win_menu_iniziale = 0` in `win_progetto_impostazioni()` and `--dati`, the menu no longer opens by itself
+before the program (the import page still does, if the data is missing). It opens with Tab, with `win_apri_menu()` or with `--menu` (which
+also leads to "Import data").
 
-**Una pagina del progetto.** `win_pagina(titolo, sotto, righe, n_righe, pulsanti, n_pulsanti)` mostra una
-pagina a tutta finestra con il programma fermo, come il menu di Tab (suono in pausa, tempo fermo, OpenGL
-e tasti rimessi com'erano): una classifica, una scelta, un avviso. In una riga le colonne si separano
-con `\t` e vengono allineate; una riga che comincia con `*` è in evidenza, una con `#` è
-un'intestazione. Si usa con tastiera (frecce, Invio, Esc), mouse e pad; rende il numero del pulsante
-scelto (Esc e B scelgono l'ultimo), o -1 se la pagina non si può mostrare (senza finestra SDL, o nel
-browser senza `Module.webPagina`). Esempio: il campionato di Ultim@te Race Pro (`port/campionato.c` del suo progetto), che la
-chiama da dentro una funzione del gioco sostituita.
+**During the game** the menu opens with **Tab** (or the gamepad's Guide button), with the "Resume" and "Quit game" buttons. Tab or Start go
+back to the game from anywhere; Esc (or B) does from the groups or the buttons (from a group's items it goes back to the groups first).
+The program is stopped: the clock it sees (`GetTickCount`, `QueryPerformanceCounter`, `rdtsc`, the CD music) doesn't move (`win_pausa_us`,
+`win_orologio_us()`), the sound is paused, and OpenGL's state is saved and put back (even in the middle of a 3D frame). After the menu only
+the keys that were already held and still are stay pressed; the others are released. The gamepad works the same way: the program doesn't
+see the buttons and D-pad pressed in the menu (A for "Resume", for example) until they are let go.
+Alt+Enter, in the game or in the menu, also changes the "Full screen" item (and the settings file), so the window stays as it is when the
+menu closes. Items apply at once, as in the start menu; then `win_progetto_impostazioni_cambiate()` (optional) is called so that the
+project can apply its own again. A project whose game uses Tab can turn this off with `win_menu_in_gioco = 0`. A project can also open the
+menu itself with `win_apri_menu()`, for example from an item in the game's menus: it opens at the next round of events, as with Tab. In
+the browser the menu exists if the page can show it in HTML (`Module.webMenu`, see `web/menu.js`); otherwise Tab reaches the program.
 
-### Forma dello schermo
+**A page of the project's.** `win_pagina(title, subtitle, rows, n_rows, buttons, n_buttons)` shows a full-window page with the program
+stopped, like the Tab menu (sound paused, time stopped, OpenGL and keys put back as they were): standings, a choice, a notice. Columns in a
+row are separated by `\t` and get aligned; a row that starts with `*` is highlighted, one with `#` is a header. It works with keyboard
+(arrows, Enter, Esc), mouse and gamepad. It returns the number of the button chosen (Esc and B choose the last one), or -1 if the page
+can't be shown (no SDL window, or in the browser without `Module.webPagina`). An example is the championship of Ultim@te Race Pro
+(`port/campionato.c` in its project), which calls it from inside a replaced function of the game.
 
-`--formato F` dà alla finestra una forma diversa da quella dell'immagine del programma: `auto`
-(quella dello schermo), `16:9`, `21:9`, `16:10`, `1.6`... La finestra resta alta come l'immagine
-e si allarga; le immagini 2D stanno in mezzo con bande nere ai lati. Per la scena 3D un progetto
-può dire, con `win_gl_ritaglio(x, y, l, h)`, quale rettangolo dell'immagine del programma deve
-riempire la finestra (per esempio la fascia di un modo "cinemascope" del gioco); le immagini fatte
-solo di scrittura diretta nello schermo (schermate di caricamento) restano intere.
-`win_formato_effettivo()` dice la forma voluta, con `auto` già risolto.
+### Screen shape
 
-### Qualità dell'immagine
+`--formato F` (shape) gives the window a different shape from the program's image: `auto` (the screen's own), `16:9`, `21:9`, `16:10`,
+`1.6`... The window stays as tall as the image and gets wider; 2D images sit in the middle, with black bars at the sides. For the 3D scene a
+project can say, with `win_gl_ritaglio(x, y, w, h)`, which rectangle of the program's image should fill the window (for example the strip of
+a "cinemascope" mode in the game). Images made only of direct writes to the screen (loading screens) stay whole.
+`win_formato_effettivo()` gives the shape in use, with `auto` already worked out.
 
-| Opzione | Effetto |
+### Image quality
+
+| Option | Effect |
 |---|---|
-| `--antialias N` | antialias della scena 3D con N campioni per pixel (2, 4, 8): si disegna in un'immagine fuori schermo, ridotta nella finestra a ogni scambio, quindi non dipende da quello che offre la finestra |
-| `--gamma G` | gamma dell'immagine 3D finita, da 0.5 a 3 (1 = niente): `uscita = ingresso^(1/G)`, cioè nero e bianco restano dove sono e i toni scuri si schiariscono. Le schede 3dfx lo facevano in uscita con 1,3 se il programma non chiedeva altro (1,7 sulle prime Voodoo), quindi un gioco Glide che non chiama `grGammaCorrectionValue` senza questa opzione esce più scuro che nel 1998. Si applica solo alle immagini 3D, dopo l'antialias, copiando l'immagine in una texture e ridisegnandola con uno shader; nel menu è la voce "Gamma (3D)" e il progetto può cambiarne il valore di partenza con `win_voce_predefinita("gamma", "1.3")` |
-| `--anisotropico N` | filtro anisotropico delle texture di Glide (2-16), se la scheda lo ha |
-| `--mipmap` | mipmap fatte da OpenGL per le texture di Glide filtrate (non per quelle con la chiave di colore, che farebbero aloni) |
-| `--filtro-2d pixel\|nitido\|morbido` | come si ingrandiscono le immagini 2D e le schermate di scrittura diretta: pixel netti, "nitido" (pixel interi, sfumato solo il confine fra due pixel), sfumato |
+| `--antialias N` | antialiasing of the 3D scene with N samples per pixel (2, 4, 8). The scene is drawn to an off-screen image and reduced to the window at every swap, so it doesn't depend on what the window offers |
+| `--gamma G` | gamma of the finished 3D image, from 0.5 to 3 (1 = none): `output = input^(1/G)`, so black and white stay where they are and dark tones get lighter. 3dfx cards did this on output with 1.3 unless the program asked for something else (1.7 on the first Voodoos), so without this option a Glide game that never calls `grGammaCorrectionValue` looks darker than in 1998. It applies only to 3D images, after antialiasing. In the menu it's "Gamma (3D)", and the project can change its starting value with `win_voce_predefinita("gamma", "1.3")` |
+| `--anisotropico N` | anisotropic filtering of Glide textures (2-16), if the card has it |
+| `--mipmap` | mipmaps made by OpenGL for filtered Glide textures (not for those with a color key, which would get halos) |
+| `--filtro-2d pixel\|nitido\|morbido` | how 2D images and direct-write screens are enlarged: sharp pixels, "nitido" (crisp: whole pixels, blending only the border between two), or "morbido" (smooth) |
 
-Le stesse voci sono nel menu iniziale. Il menu è in inglese; chiavi e valori nel file restano quelli
-delle opzioni.
+The same items are in the start menu. The menu is in English; keys and values in the file are those of the options.
 
-### Immagini al secondo
+### Frames per second
 
-Il programma va veloce quanto può: lo strato non aspetta la sincronia verticale dello schermo.
-Per vedere e cambiare la velocità (valgono per le immagini 3D):
+The program runs as fast as it can: the layer doesn't wait for the screen's vertical sync. To see and change the speed (for 3D images):
 
-| Opzione | Effetto |
+| Option | Effect |
 |---|---|
-| `--mostra-fps` | contatore delle immagini al secondo in alto a sinistra |
-| `--fps-max N` | al massimo N immagini al secondo (attesa precisa, senza far girare a vuoto il processore) |
-| `--sincronia` | aspetta la sincronia verticale (prima prova quella "adattiva", che non dimezza gli fps) |
+| `--mostra-fps` (show fps) | frame counter at the top left |
+| `--fps-max N` | at most N frames per second (a precise wait, without keeping the processor busy) |
+| `--sincronia` (sync) | waits for vertical sync (it tries the "adaptive" kind first, which doesn't halve the frame rate) |
 
-Ogni 10 secondi di 3D il registro scrive quante immagini al secondo ci sono state.
+Every 10 seconds of 3D the log says how many frames per second there were.
 
-**Provare un programma a fps che la macchina non raggiunge.** Con `--fps-finti N`, finché arrivano
-immagini 3D l'orologio del programma (`GetTickCount`, `QueryPerformanceCounter`, `timeGetTime`,
-`rdtsc`) non segue più quello del sistema: avanza di 1/N di secondo a ogni immagine. Il programma
-crede di girare a N immagini al secondo esatte, anche se quelle vere sono 30 o 300, e due prove
-uguali danno lo stesso risultato. Serve a scoprire che cosa cambia in un gioco con gli fps (fisica,
-animazioni, attese contate in immagini) su una macchina lenta, senza scheda grafica o sotto Xvfb:
+**Testing a program at frame rates the machine can't reach.** With `--fps-finti N`, as long as 3D images keep coming, the program's clock
+(`GetTickCount`, `QueryPerformanceCounter`, `timeGetTime`, `rdtsc`) no longer follows the system's: it moves by 1/N of a second at every
+frame. The program believes it's running at exactly N frames per second, whether the real rate is 30 or 300, and two identical tests give
+the same result. It shows what changes in a game with the frame rate (physics, animations, waits counted in frames) on a slow machine,
+without a graphics card or under Xvfb:
 
 ```
-lavoro/avvio --glide --fps-finti 400 --scritture lavoro/scritture GIOCO.EXE
+lavoro/avvio --glide --fps-finti 400 --scritture lavoro/scritture GAME.EXE
 ```
 
-Il gioco a schermo va più lento o più veloce del vero (a 400 fps finti su una macchina che ne fa 50,
-otto volte più lento): si legge il risultato dalla memoria o dal suo cronometro, non a occhio.
-Senza immagini 3D da mezzo secondo (menu, caricamenti) l'orologio torna quello del sistema, così i
-menu restano usabili. Un progetto che mostra le immagini per conto suo chiama `win_immagine_3d()`
-a ogni immagine finita.
+The game on the screen runs slower or faster than real time (at 400 fake fps on a machine that does 50, eight times slower), so read the
+result from memory or from the game's own timer, not by eye. After half a second without 3D images (menus, loading) the clock goes back to
+the system's, so menus stay usable. A project that shows its images by itself calls `win_immagine_3d()` at every finished frame.
 
-### Pad e joystick
+### Gamepads and joysticks
 
-Con `--sdl` i pad e i joystick collegati (fino a 4) diventano joystick di Windows, sia per le
-funzioni di WINMM (`joyGetPosEx`) sia per DirectInput. Un pad che SDL riconosce (Xbox,
-PlayStation, Switch Pro, 8BitDo e gli altri della sua banca dati) diventa un joystick classico,
-come lo mostra Windows:
+With `--sdl`, the gamepads and joysticks that are connected (up to 4) become Windows joysticks, both for the WINMM functions (`joyGetPosEx`)
+and for DirectInput. A gamepad that SDL recognizes (Xbox, PlayStation, Switch Pro, 8BitDo and the others in its database) becomes a
+classic joystick, as Windows shows it:
 
-| Joystick di Windows | Pad |
+| Windows joystick | Gamepad |
 |---|---|
-| X | levetta sinistra; con la levetta al centro, anche la croce |
-| Y | grilletto destro = su, sinistro = giù; oppure la levetta (`--pad-acceleratore`) |
-| Z | grilletti: destro verso il minimo, sinistro verso il massimo |
-| R (Rx), U (Ry) | levetta destra |
-| POV | croce |
-| pulsanti 1-10 | A, B, X, Y, LB, RB, Back, Start, levetta sinistra premuta, levetta destra premuta |
+| X | left stick; when it's centered, the D-pad too |
+| Y | right trigger = up, left trigger = down; or the stick (`--pad-acceleratore`) |
+| Z | triggers: right towards the minimum, left towards the maximum |
+| R (Rx), U (Ry) | right stick |
+| POV | D-pad |
+| buttons 1-10 | A, B, X, Y, LB, RB, Back, Start, left stick pressed, right stick pressed |
 
-I grilletti sulla Y servono ai giochi di guida del 1998, che leggono "su" come acceleratore e
-"giù" come freno: così si accelera con il grilletto destro e si sterza con la levetta, e la
-levetta (o la croce) in su e in giù non fa niente. `--pad-acceleratore levetta` (voce "Accelerate
-and brake" del menu) fa il contrario: la Y è della levetta e i grilletti restano solo sulla Z;
-`insieme` li somma, come si faceva prima. Un
-joystick che SDL non conosce come pad (volanti, cloche) passa così com'è: assi, pulsanti, croce; un volante
-anche senza zona morta.
-Le levette hanno una zona morta rotonda del 15% (`--pad-zona-morta N`). `--niente-pad` li
-nasconde tutti. Il pad va collegato prima di avviare: molti giochi cercano i joystick una volta
-sola, all'inizio (se lo si collega dopo, il registro lo segnala).
+The triggers are on Y for the driving games of 1998, which read "up" as the accelerator and "down" as the brake: you accelerate with the
+right trigger and steer with the stick, and moving the stick (or the D-pad) up and down does nothing. `--pad-acceleratore levetta` ("stick";
+the menu item is "Accelerate and brake") does the opposite: Y belongs to the stick, and the triggers stay only on Z. `insieme` ("together")
+adds them up. A joystick that SDL doesn't know as a gamepad (wheels, flight sticks) passes through as it is: axes, buttons, hat; a wheel
+also has no dead zone.
+Sticks have a round dead zone of 15% (`--pad-zona-morta N`). `--niente-pad` hides them all. Connect the gamepad before starting: many games
+look for joysticks only once, at the beginning (if you connect it later, the log says so).
 
-**Elementi del pad.** Per i giochi in cui ogni comando va assegnato liberamente (come un tasto), ogni
-pulsante, grilletto e mezza levetta si legge anche da solo, da 0 a 1: `win_pad_elemento(e)` (il più alto fra i pad
-collegati), `win_pad_elemento_nome(e)` ("A", "LT", "Left Stick Left"...), `win_pad_elemento_analogico(e)`.
+**Gamepad elements.** For games where every command can be assigned freely (like a key), each button, trigger and half of a stick can also
+be read by itself, from 0 to 1: `win_pad_elemento(e)` (the highest among the connected gamepads), `win_pad_elemento_nome(e)` (its name: "A",
+"LT", "Left Stick Left"...), `win_pad_elemento_analogico(e)` (whether it's analog).
 
-| Elementi | |
+| Elements | |
 |---|---|
-| 0-9 | A, B, X, Y, LB, RB, Back, Start, pressione della levetta sinistra e della destra |
-| 10-13 | croce: su, giù, sinistra, destra (qui solo come croce, non come levetta) |
-| 14, 15 | LT, RT (da 0 a 1) |
-| 16-19 | levetta sinistra: a sinistra, a destra, in su, in giù (con la zona morta) |
-| 20-23 | levetta destra, nello stesso ordine |
+| 0-9 | A, B, X, Y, LB, RB, Back, Start, left stick pressed, right stick pressed |
+| 10-13 | D-pad: up, down, left, right (here only as a D-pad, not as a stick) |
+| 14, 15 | LT, RT (from 0 to 1) |
+| 16-19 | left stick: left, right, up, down (with the dead zone) |
+| 20-23 | right stick, in the same order |
 
-Un joystick che non è un pad dà i primi 10 pulsanti, la croce e i primi quattro assi come le due levette. I pulsanti
-nascosti dopo il menu durante il gioco valgono 0 anche qui finché non si lasciano.
+A joystick that isn't a gamepad gives its first 10 buttons, its hat, and its first four axes as the two sticks. Buttons hidden after the
+in-game menu count as 0 here too until they are let go.
 
-**Volanti, pedaliere, leve (`win_manopola`).** Un pedale lasciato sta a un estremo del suo asse, non al centro come una
-levetta: per questi dispositivi il programma usa le manopole. Una `win_manopola` è un asse fra due valori (riposo e
-fondo), un pulsante (fino a 128) o una direzione della croce, di un dispositivo riconosciuto da marca e modello USB (o dal
-GUID di SDL), non dal posto: volante e pedaliera separati vanno bene.
+**Wheels, pedals, levers (`win_manopola`).** A pedal that isn't pressed sits at one end of its axis, not in the center like a stick, so for
+these devices the program uses `win_manopola` ("control"). One of them is an axis between two values (rest and full), a button (up to 128) or
+a direction of the hat, on a device recognized by its USB vendor and product (or SDL's GUID), not by its port: a separate wheel and pedal set
+are fine.
 
-| Funzione | |
+| Function | |
 |---|---|
-| `win_manopola_valore(m)` | da 0 a 1, ogni asse per conto suo, senza zone morte. Un asse mai mosso vale 0: certi pedali danno un valore falso finché non si toccano |
-| `win_manopola_cerca_inizio()`, `win_manopola_cerca(cosa, corsa, ora, &m)` | la calibrazione: un pulsante conta appena premuto, un asse quando è andato lontano almeno `corsa` ed è tornato indietro, così si sanno fondo e riposo |
-| `win_manopola_scrivi`, `win_manopola_leggi`, `win_manopola_nome` | una riga da salvare e rileggere; "Axis 3", "Button 5", "Hat Left" |
-| `win_pad_a_parte[]` | gli id dei dispositivi usati così: non contano più negli elementi del pad |
-| `win_menu_ingressi[]` | i pulsanti per i menu (su, giù, sinistra, destra, conferma, indietro, menu). Senza, un joystick che non è un pad usa croce, pulsante 1 e pulsante 2 |
+| `win_manopola_valore(m)` | its value from 0 to 1, each axis on its own, without dead zones. An axis that has never moved counts as 0: some pedals give a false value until they are touched |
+| `win_manopola_cerca_inizio()`, `win_manopola_cerca(what, travel, now, &m)` | calibration ("search"): a button counts as soon as it's pressed; an axis counts when it has gone at least `travel` away and come back, which tells its full and rest positions |
+| `win_manopola_scrivi`, `win_manopola_leggi`, `win_manopola_nome` | a line to save and read back; its name: "Axis 3", "Button 5", "Hat Left" |
+| `win_pad_a_parte[]` ("apart") | the ids of the devices used this way: they no longer count among the gamepad elements |
+| `win_menu_ingressi[]` ("inputs") | the buttons for the menus (up, down, left, right, confirm, back, menu). Without them, a joystick that isn't a gamepad uses the hat, button 1 and button 2 |
 
-Una schermata con `ingresso` (e `ingresso_cosa`, `ingresso_corsa`) aspetta una manopola; `ogni_giro` è chiamata prima di
-ogni disegno, per mostrare i valori dal vivo. Nel browser per ora le manopole non si calibrano. Niente ritorno di forza.
+A screen with `ingresso` (and `ingresso_cosa`, `ingresso_corsa`: what to look for, and the travel) waits for one of these controls;
+`ogni_giro` is called before every redraw, to show live values. In the browser they can't be calibrated yet. There is no force feedback.
 
-**Volante finto per le prove**: `--volante-finto COPIONE`, come il pad finto (sotto). Quattro assi (sterzo, frizione,
-acceleratore, freno; i pedali lasciati a 1, in fondo a -1), 40 pulsanti, una croce. Comandi: `sterzo=` (da -1 a 1),
-`gas frizione freno` (da soli in fondo, o `gas=0.5`), `p1`...`p40`, `su giu sinistra destra`. Con `--volante-finto @FILE` i
-comandi del momento, senza secondi, si rileggono dal file: lo si muove da un altro terminale (`echo gas,sterzo=-0.3 > FILE`).
+**Fake wheel for testing**: `--volante-finto SCRIPT`, like the fake gamepad below. It has four axes (steering, clutch, accelerator, brake;
+released pedals are at 1, fully pressed at -1), 40 buttons and a hat. Commands: `sterzo=` (steering, from -1 to 1), `gas frizione freno`
+(accelerator, clutch, brake: alone means fully pressed, or `gas=0.5`), `p1`...`p40`, `su giu sinistra destra` (up, down, left, right). With
+`--volante-finto @FILE` the current commands, without seconds, are read from the file again and again, so you can move it from another
+terminal (`echo gas,sterzo=-0.3 > FILE`).
 
-**Pad finto per le prove** (serve SDL 2.24 o più recente): `--pad-finto COPIONE` crea un pad
-virtuale mosso da un copione, per provare senza un pad vero e senza schermo:
-
-```
-avvio --pad-finto "70:rt;88:rt,lx=-1;95:ly=1;100:" ... PROGRAMMA.EXE
-```
-
-Il copione è una serie di passi `SECONDI:COMANDI` separati da `;`, con i secondi dall'avvio; ogni
-passo vale fino al successivo, e uno vuoto lascia tutto. I comandi, separati da virgole:
-`lx= ly= rx= ry=` (levette, da -1 a 1), `lt rt` (grilletti, da soli premuti a fondo, oppure
-`rt=0.5`), `a b x y lb rb back start guida ls rs` (pulsanti; `guida` è il tasto centrale, che apre il
-menu durante il gioco), `su giu sinistra destra` (croce). Il copione va avanti anche mentre il menu è aperto.
-
-### Musica del CD
-
-Molti giochi del tempo avevano la musica come tracce audio sul CD e la suonavano con i comandi
-testuali di MCI (`mciSendStringA("play cdaudio from ... to ...")`). Con `--cd-audio` il CD audio
-c'è, e la musica entra nel mescolatore insieme agli altri suoni:
+**Fake gamepad for testing** (needs SDL 2.24 or later): `--pad-finto SCRIPT` creates a virtual gamepad moved by a script, to test without a
+real one and without a screen:
 
 ```
-avvio --cd-audio ~/giochi/gioco/audio ... PROGRAMMA.EXE      # cartella con un WAV per traccia
-avvio --cd-audio ~/giochi/gioco/disco.cue ... PROGRAMMA.EXE  # immagine BIN/CUE
+avvio --pad-finto "70:rt;88:rt,lx=-1;95:ly=1;100:" ... PROGRAM.EXE
 ```
 
-- **Cartella:** un file WAV per traccia; il numero della traccia è l'ultimo numero nel nome
-  (`02.wav`, `track02.cdda.wav` come li scrive `cdparanoia -B`, `Gioco (Track 02).wav`). WAV PCM
-  a 8 o 16 bit, mono o stereo, qualsiasi frequenza. Le tracce che mancano (di solito la 1, quella
-  dei dati) contano come tracce di dati di 2 secondi. Se nella cartella c'è un `.cue`, vale quello.
-- **Immagine BIN/CUE:** il `.cue` con i suoi file `BINARY` (settori grezzi da 2352 byte, uno o uno
-  per traccia) o `WAVE`; le posizioni sono quelle del disco.
-- Altri formati (FLAC, OGG, MP3) si convertono prima: `ffmpeg -i 02.flac 02.wav`.
-- `--cd-volume N`: volume in percento (100).
+The script is a series of `SECONDS:COMMANDS` steps separated by `;`, with the seconds counted from the start. Each step holds until the next
+one, and an empty one releases everything. Commands, separated by commas: `lx= ly= rx= ry=` (sticks, from -1 to 1), `lt rt` (triggers: alone
+means fully pressed, or `rt=0.5`), `a b x y lb rb back start guida ls rs` (buttons; `guida` is the Guide button, which opens the in-game
+menu), `su giu sinistra destra` (D-pad: up, down, left, right). The script keeps going while the menu is open.
 
-Comandi: `open` (anche `open x type cdaudio alias y`), `close`, `set` (`time format milliseconds`,
-`tmsf`, `msf`; `audio all off/on`), `status` (`number of tracks`, `length`, `position`, `mode`,
-`media present`, `ready`, `current track`, `type track`, `time format`, `start position`), `play`
-(`from`, `to`), `seek`, `stop`, `pause`, `resume`; con `notify` arriva `MM_MCINOTIFY` alla
-finestra. Senza `--cd-audio` il CD audio non c'è (`open` risponde errore 263), come prima.
+### CD music
 
-### Distribuire il programma: dati importati, AppImage, Windows
+Many games of the time had their music as audio tracks on the CD and played it with MCI's text commands
+(`mciSendStringA("play cdaudio from ... to ...")`). With `--cd-audio` there is an audio CD, and its music goes into the mixer with the other
+sounds:
 
-Il programma tradotto si può dare già compilato, senza i dati del gioco: li importa chi gioca dal
-suo disco. Il progetto li descrive in `win_progetto_impostazioni()`:
+```
+avvio --cd-audio ~/games/game/audio ... PROGRAM.EXE      # folder with one WAV per track
+avvio --cd-audio ~/games/game/disc.cue ... PROGRAM.EXE   # BIN/CUE image
+```
+
+- **Folder:** one WAV file per track. The track number is the last number in the name (`02.wav`, `track02.cdda.wav` as `cdparanoia -B` writes
+  them, `Game (Track 02).wav`). PCM WAV at 8 or 16 bits, mono or stereo, any rate. Missing tracks (usually number 1, the data track) count as
+  2-second data tracks. If the folder has a `.cue`, that is used.
+- **BIN/CUE image:** the `.cue` with its `BINARY` files (raw 2352-byte sectors, one file or one per track) or `WAVE` files; positions are
+  those of the disc.
+- Convert other formats (FLAC, OGG, MP3) first: `ffmpeg -i 02.flac 02.wav`.
+- `--cd-volume N`: volume in percent (100).
+
+Commands: `open` (also `open x type cdaudio alias y`), `close`, `set` (`time format milliseconds`, `tmsf`, `msf`; `audio all off/on`),
+`status` (`number of tracks`, `length`, `position`, `mode`, `media present`, `ready`, `current track`, `type track`, `time format`,
+`start position`), `play` (`from`, `to`), `seek`, `stop`, `pause`, `resume`; with `notify` the window gets `MM_MCINOTIFY`. Without
+`--cd-audio` there is no audio CD (`open` answers with error 263).
+
+### Distributing the program: imported data, AppImage, Windows
+
+The translated program can be given out already compiled, without the game's data: players import it from their own disc. The project
+describes the data in `win_progetto_impostazioni()`:
 
 ```c
 win_importa = (win_importazione){
-    .nome_dati = "mio-gioco",                 /* ~/.local/share/mio-gioco, %APPDATA%\mio-gioco */
-    .cartella = "MIO GIOCO",                  /* cartella del programma sul CD ("" = radice) */
-    .eseguibile = "GIOCO.EXE",
-    .sha1 = "...",                            /* impronta dell'eseguibile per cui vale la traduzione */
-    .versione = "the CD release of 1998",     /* per i messaggi (in inglese, come il menu) */
-    .copia = { "DATI", "SUONI", "CONFIG.INI" },          /* file e cartelle da copiare */
-    .richiesti = { "DATI/GRANDE.BIN", "CONFIG.INI" },    /* senza questi non si parte */
+    .nome_dati = "my-game",                   /* data name: ~/.local/share/my-game, %APPDATA%\my-game */
+    .cartella = "MY GAME",                    /* the program's folder on the CD ("" = root) */
+    .eseguibile = "GAME.EXE",
+    .sha1 = "...",                            /* hash of the executable that the translation is for */
+    .versione = "the CD release of 1998",     /* for the messages */
+    .copia = { "DATA", "SOUNDS", "CONFIG.INI" },         /* files and folders to copy */
+    .richiesti = { "DATA/LARGE.BIN", "CONFIG.INI" },     /* required: it doesn't start without these */
 };
 ```
 
-Se allora si avvia `avvio` senza il nome del programma, tutto viene dalla cartella dei dati
-(`--dati DIR` per un'altra): il programma, il CD (`D:`), le scritture, la musica, le impostazioni e
-il registro. Se i dati mancano si apre la pagina **Import game data** (con SDL): dischi trovati da
-soli, un esploratore di cartelle e immagini, un percorso da scrivere, o una cartella o un'immagine
-trascinata sulla finestra. Il menu iniziale ha il pulsante **Import data** per rifarla.
+If `avvio` is then started without the name of the program, everything comes from the data folder (`--dati DIR` for another one): the
+program, the CD (`D:`), the writes, the music, the settings and the log. If the data is missing, the **Import game data** page opens (with
+SDL). It lists the discs it finds by itself and has a browser for folders and images and a path to type; you can also drag a folder or an
+image onto the window. The start menu has an **Import data** button to do it again.
 
-| Sorgente | Cosa si importa |
+| Source | What is imported |
 |---|---|
-| cartella (CD montato, sua copia, gioco installato) | i file; su Linux anche le tracce audio, se è il CD vero (`/dev/sr0`) |
-| `.iso`, `.bin`/`.img` grezza (2352 byte, MODE1 o MODE2 forma 1), `.cue` | i file (nomi lunghi Joliet se ci sono); dal `.cue` anche le tracce audio |
-| `.zip` con dentro la cartella del gioco, un `.iso` o un `.cue` con i suoi `.bin` (anche dentro cartelle che fanno solo da involucro) | si scompatta in `DATI/zip-temporaneo` (deflate o senza compressione, anche zip64; niente zip cifrati), si importa da lì come sopra e la cartella si cancella; ogni file si controlla con il suo CRC |
-| cartella di WAV numerate, `.cue` di solo audio | solo la musica |
+| a folder (a mounted CD, a copy of it, the installed game) | the files; on Linux also the audio tracks, if it's the real CD (`/dev/sr0`) |
+| `.iso`, raw `.bin`/`.img` (2352 bytes, MODE1 or MODE2 form 1), `.cue` | the files (with long Joliet names if there are any); from a `.cue` also the audio tracks |
+| a `.zip` with the game's folder, an `.iso`, or a `.cue` with its `.bin` files (even inside folders that are only wrappers) | it's unpacked in `DATA/zip-temporaneo` (deflate or stored, zip64 too; no encrypted zips), imported from there as above, and the folder is deleted; every file is checked against its CRC |
+| a folder of numbered WAVs, a `.cue` with only audio | only the music |
 
-Prima di aprire la finestra (pagina di importazione, menu) `avvio` **tiene da parte** le zone del
-programma: eseguibile, stack, memoria dinamica, file mappati (`win_prenota`). Il driver della scheda
-video, creando il contesto OpenGL, può prendersi memoria bassa: senza prenotazione la si trovava
-occupata al momento di caricare il gioco. Una zona prenotata non costa memoria vera.
+Before opening the window (import page, menu) `avvio` **reserves** the program's areas: executable, stack, dynamic memory, mapped files
+(`win_prenota`). When the video driver creates the OpenGL context it may take low memory, and without the reservation that memory was
+already taken when the game was loaded. A reserved area costs no real memory.
 
-Disposizione: `DATI/cd/CARTELLA/...`, `DATI/musica/NN.wav`, `DATI/scritture/`,
-`DATI/impostazioni.txt`, `DATI/registro.txt`. Da riga di comando: `avvio --importa SORGENTE`.
+Layout: `DATA/cd/FOLDER/...`, `DATA/musica/NN.wav` (music), `DATA/scritture/` (writes), `DATA/impostazioni.txt` (settings),
+`DATA/registro.txt` (log). From the command line: `avvio --importa SOURCE`.
 
-Pacchetti (strumenti in questa cartella):
+Packages (the tools are in this folder):
 
-- **AppImage per Linux.** `sdl2_statica.sh CARTELLA` compila una SDL2 statica (X11, Wayland e audio
-  restano caricati a richiesta), `costruisci --sdl-statica CARTELLA/bin/sdl2-config` la collega
-  dentro (il programma chiede al sistema solo libc, libm e libGL), e `appimage.py` fa l'AppImage
-  (serve appimagetool):
+- **AppImage for Linux.** `sdl2_statica.sh FOLDER` compiles a static SDL2 (X11, Wayland and audio are still loaded on demand),
+  `costruisci --sdl-statica FOLDER/bin/sdl2-config` links it inside (the program asks the system only for libc, libm and libGL), and
+  `appimage.py` makes the AppImage (it needs appimagetool):
 
   ```
-  python3 appimage.py lavoro/avvio -o Gioco-x86_64.AppImage --nome mio-gioco --titolo "Mio gioco" --icona icona.png
+  python3 appimage.py lavoro/avvio -o Game-x86_64.AppImage --nome my-game --titolo "My game" --icona icon.png
   ```
 
-  Con `--aggiungi FILE` si mettono altri file in cima (licenze, `recomplauncher.json`), e `--tar
-  USCITA.tar.gz` scrive anche la stessa cartella in un archivio (si avvia con `AppRun`). Alla fine dice la
-  glibc che serve: di norma quella del sistema su cui si compila, ma con `--sdl-statica` su x86-64
-  `winfinto_glibc.c` rimpiazza le poche funzioni nuove (sscanf e strtol del C23, fmod, strlcpy...) e
-  l'eseguibile parte già con la **glibc 2.34** (Ubuntu 22.04, Mint 21, Debian 12, Steam Deck).
-- **Windows a 64 bit.** `costruisci --windows --sdl-statica .../x86_64-w64-mingw32/bin/sdl2-config`
-  con mingw-w64 e la SDL2 per mingw (`SDL2-devel-...-mingw.tar.gz`). Il programma tradotto sta agli
-  indirizzi originali come su Linux: in un processo Windows a 64 bit l'eseguibile e le DLL stanno sopra
-  i 4 GB. Le parti di Linux (mmap, segnali, `fnmatch`) hanno la loro versione in `winfinto_win32.c`; le
-  funzioni di OpenGL oltre la 1.1 si chiedono al driver (`winfinto_gl.h`). Il linker di mingw non trova
-  una funzione debole da un altro file: `costruisci` scrive `deboli.h`, e restano deboli solo le
-  funzioni predefinite che qualcuno sostituisce davvero (macro `WIN_DEBOLE(nome)` e `WIN_BASE`).
-  Per provarlo con Wine qui serviva un ambiente pulito (`env -i PATH=/usr/bin:/bin HOME=... wine ...`).
-  **Memoria spostata (`--memoria-spostata`).** Di norma il programma vive ai suoi indirizzi originali
-  (0x400000 e su). Sotto Proton, prima ancora che il programma parta, lì ci sono già memoria e file di
-  sistema (tabelle `.nls`), e non si possono togliere. Con `--memoria-spostata` il C si compila con
-  `-DX86_MEM_SPOSTATA` e all'avvio `win_prenota()` sceglie: se le zone principali (eseguibile, stack,
-  memoria dinamica) sono libere, la base resta 0 e tutto è come prima; se no, tutta la memoria del
-  programma (4 GB di indirizzi, senza memoria vera) va in un posto libero più in alto, allineato a 4 GB.
-  Il registro lo dice ("Memoria: agli indirizzi originali" o "...il programma sta a 0x...").
-  `WINFINTO_MEMORIA=alta` o `bassa` la sceglie a mano (per le prove). Funziona anche su Linux: per
-  esempio sotto valgrind, che carica il nostro eseguibile proprio a quegli indirizzi.
-  Costo misurato su Ultim@te Race Pro: codice tradotto il 6% più grande, nessuna differenza misurabile
-  in gara (immagini al secondo e tempo di calcolo per immagine) né nel filmato.
-  Nel codice: `P()`, `S()`, `G()` e `OS_H()` passano dalla base; il resto del Windows finto non usa mai
-  un indirizzo del programma come puntatore senza di loro.
-  **Errori su Windows.** Il programma non ha console: prima un errore lo chiudeva senza dire niente e il
-  registro restava vuoto (si scriveva tutto solo alla fine). Ora ogni riga del registro si scrive subito,
-  e l'errore che ferma il programma compare anche in una finestra, con il percorso del registro (non con
-  `--secondi` né con la variabile `WINFINTO_SENZA_AVVISI`, per le prove automatiche). Anche gli errori
-  dell'avvio (memoria agli indirizzi del programma occupata, eseguibile illeggibile) vanno nel registro.
-  **OpenGL:** serve la 3.0. Con un driver più vecchio (per esempio l'OpenGL 1.1 di Windows in una
-  macchina virtuale senza accelerazione 3D) il programma si ferma subito con un messaggio che lo dice;
-  in quel caso si può mettere accanto all'eseguibile l'`opengl32.dll` di Mesa (llvmpipe, dal progetto
-  mesa-dist-win), che disegna con il processore: dalle versioni recenti servono **due** file, `opengl32.dll`
-  e `libgallium_wgl.dll` (della cartella `x64`). Con Wine si prova con `MESA_GL_VERSION_OVERRIDE=1.1`.
-  **Memoria occupata.** Se una zona del programma non si prenota, il messaggio dice chi la occupa
-  (su Windows: tipo di memoria, libreria o file; su Linux: le righe di `/proc/self/maps`). Quando
-  l'eseguibile non è ancora noto (dati da importare) dalla zona 0x400000-0x0e000000 si prenotano solo
-  i pezzi liberi: sotto Proton qualcosa sta già lì, e non è detto che sia dove va l'eseguibile.
+  `--nome`, `--titolo` and `--icona` are the name, title and icon. `--aggiungi FILE` (add) puts other files at the top (licenses,
+  `recomplauncher.json`), and `--tar OUTPUT.tar.gz` also writes the same folder to an archive (it starts with `AppRun`). At the end it says
+  which glibc is needed. Normally that is the one of the system you compile on, but with `--sdl-statica` on x86-64 `winfinto_glibc.c`
+  replaces the few new functions (C23's sscanf and strtol, fmod, strlcpy...) and the executable starts from **glibc 2.34** (Ubuntu 22.04, Mint
+  21, Debian 12, Steam Deck).
+- **64-bit Windows.** `costruisci --windows --sdl-statica .../x86_64-w64-mingw32/bin/sdl2-config`, with mingw-w64 and SDL2 for mingw
+  (`SDL2-devel-...-mingw.tar.gz`). The translated program sits at its original addresses as on Linux, because in a 64-bit Windows process
+  the executable and the DLLs are above 4 GB. The Linux parts (mmap, signals, `fnmatch`) have their own version in `winfinto_win32.c`, and
+  OpenGL functions beyond 1.1 are requested from the driver (`winfinto_gl.h`). The mingw linker doesn't find a weak function in another file,
+  so `costruisci` writes `deboli.h` ("weak"), and only the default functions that someone really replaces stay weak (macros
+  `WIN_DEBOLE(name)` and `WIN_BASE`). To test it with Wine, a clean environment was needed here
+  (`env -i PATH=/usr/bin:/bin HOME=... wine ...`).
 
-**RecompLauncher (e altri launcher).** Il programma si prepara e parte senza domande:
+  **Moved memory (`--memoria-spostata`).** Normally the program lives at its original addresses (0x400000 and up). Under Proton, before the
+  program even starts, there is already system memory and files there (`.nls` tables), which can't be removed. With `--memoria-spostata` the C
+  is compiled with `-DX86_MEM_SPOSTATA`, and at startup `win_prenota()` chooses. If the main areas (executable, stack, dynamic memory) are
+  free, the base stays 0 and everything is as before; otherwise all of the program's memory (4 GB of addresses, with no real memory behind
+  them) goes to a free place higher up, aligned to 4 GB. The log says which. `WINFINTO_MEMORIA=alta` (high) or `bassa` (low) chooses by hand,
+  for testing. It works on Linux too, for example under valgrind, which loads our executable at exactly those addresses. The cost measured on
+  Ultim@te Race Pro: translated code 6% larger, and no measurable difference in a race (frames per second and computing time per frame) or in
+  the movie. In the code, `P()`, `S()`, `G()` and `OS_H()` go through the base; the rest of the layer never uses one of the program's
+  addresses as a pointer without them.
 
-- `--dati=DIR --prepara --importa=SORGENTE` importa senza finestra e scrive sull'uscita righe `progress 0.40
-  Copying game files`; se la copia non va bene `wrong-input game MOTIVO` e codice 2; se il guasto non è della
-  copia (disco pieno...) il messaggio e codice 1. Senza `--importa` controlla solo che i dati ci siano già
-  (dopo un aggiornamento): codice 0.
-- Ogni opzione si può scrivere anche `--nome=valore`.
-- Con la variabile `RECOMPLAUNCHER` il registro va in `DATI/logs/game.log` (più i due di prima) e con
-  `RECOMPLAUNCHER_MODE=bigpicture` si parte a schermo intero; `RECOMPLAUNCHER_DATA` è la cartella dei dati
-  se manca `--dati`.
+  **Errors on Windows.** The program has no console. Every line of the log is written at once, and the error that stops the program also
+  appears in a window, with the path of the log (not with `--secondi` or the `WINFINTO_SENZA_AVVISI` variable, for automatic tests). Startup
+  errors (the program's addresses already taken, unreadable executable) go to the log too.
 
-Un `recomplauncher.json` completo si fa con `prepare` e `start` che nominano lo stesso programma; le impostazioni
-(`impostazioni.txt`) il launcher le sa modificare come `ini` senza sezioni.
+  **OpenGL:** 3.0 is needed. With an older driver (for example Windows's own OpenGL 1.1 in a virtual machine without 3D acceleration) the
+  program stops at once with a message that says so. In that case you can put Mesa's `opengl32.dll` next to the executable (llvmpipe, from the
+  mesa-dist-win project), which draws with the processor; recent versions need **two** files, `opengl32.dll` and `libgallium_wgl.dll` (from
+  the `x64` folder). With Wine you can test this with `MESA_GL_VERSION_OVERRIDE=1.1`.
 
-### Codice compilato sul PC di chi gioca (modo libreria)
+  **Memory already taken.** If one of the program's areas can't be reserved, the message says who has it (on Windows: type of memory, library
+  or file; on Linux: the lines of `/proc/self/maps`). When the executable isn't known yet (data still to be imported), only the free pieces of
+  0x400000-0x0e000000 are reserved: under Proton something is already there, and it may not be where the executable goes.
 
-Il programma tradotto contiene il codice del gioco tradotto in C: distribuirlo vuol dire distribuire,
-sotto altra forma, il codice di chi ne ha i diritti. Con il **modo libreria** il pacchetto non lo contiene:
-il codice si traduce e si compila sul computer di chi gioca, dalla sua copia del gioco, una volta sola
-(come fanno altre ricompilazioni, per esempio quelle che usano RecompLauncher).
+**RecompLauncher (and other launchers).** The program gets ready and starts without questions:
+
+- `--dati=DIR --prepara --importa=SOURCE` ("prepare") imports without a window and prints lines like `progress 0.40 Copying game files`. If the
+  copy isn't right it prints `wrong-input game REASON` and exits with code 2; if the problem isn't the copy (a full disk...) it prints the
+  message and exits with code 1. Without `--importa` it only checks that the data is already there (after an update): code 0.
+- Every option can also be written as `--name=value`.
+- With the `RECOMPLAUNCHER` variable the log goes to `DATA/logs/game.log` (plus the two before it), and with
+  `RECOMPLAUNCHER_MODE=bigpicture` the program starts in full screen; `RECOMPLAUNCHER_DATA` is the data folder if `--dati` is missing.
+
+A complete `recomplauncher.json` has `prepare` and `start` pointing to the same program. The launcher can change the settings
+(`impostazioni.txt`) as an `ini` file without sections.
+
+### Code compiled on the player's PC (library mode)
+
+The translated program contains the game's code translated to C, so distributing it means distributing, in another form, code that belongs
+to its owners. In **library mode** the package doesn't contain it: the code is translated and compiled on the player's computer, from their own
+copy of the game, once (as other recompilations do, for example those that use RecompLauncher).
 
 ```
-python3 winfinto.py costruisci GIOCO.EXE mio1.c ... -o lavoro --ingressi ingressi.txt --glide --codice-separato
+python3 winfinto.py costruisci GAME.EXE mine1.c ... -o lavoro --ingressi entries.txt --glide --codice-separato
 ```
 
-lascia in `lavoro/`:
+(`--codice-separato` means "separate code".) It leaves in `lavoro/`:
 
-- `avvio`: il programma, **senza** il codice tradotto (il Windows finto, le funzioni del progetto, il ponte);
-- `libreria.json`: quello che serve per rifare la libreria altrove (impronta SHA-1 dell'eseguibile, ingressi,
-  funzioni riscritte dal progetto, memoria spostata, sistema, l'impronta della traduzione);
-- `tradotto.so` (`tradotto.dll` con `--windows`): la libreria fatta qui con gcc (o mingw-w64), per le prove.
+- `avvio`: the program, **without** the translated code (the stand-in Windows, the project's functions, the bridge);
+- `libreria.json`: what is needed to make the library elsewhere (SHA-1 of the executable, entry points, functions rewritten by the project,
+  moved memory, system, fingerprint of the translation);
+- `tradotto.so` (`tradotto.dll` with `--windows`): the library made here with gcc (or mingw-w64), for testing.
 
-`avvio` carica la libreria all'avvio, prima del programma: da `--codice FILE`, dalla variabile `WINFINTO_CODICE`,
-oppure da `DATI/codice/` (con i dati importati). Codici d'uscita: 10 libreria che manca, 11 libreria di un'altra
-traduzione o che non si apre, 12 copia del gioco sbagliata durante la preparazione.
+`avvio` loads the library at startup, before the program: from `--codice FILE`, from the `WINFINTO_CODICE` variable, or from `DATA/codice/`
+(with imported data). Exit codes: 10 the library is missing, 11 the library belongs to another translation or can't be opened, 12 the wrong copy
+of the game during preparation.
 
-**Come si parlano programma e libreria.** Solo con due tabelle di indirizzi (vedi `x86_a_c.py`, "Modo
-libreria"): le *esterne* (funzioni importate, `x86_eccezione` e le altre di x86rt.h, le funzioni del gioco
-che il progetto riscrive) e le *interne* (`x86_chiama`, tutte le funzioni tradotte, le `_originale` di quelle
-riscritte). La CPU (`X`) vive nella libreria, che si compila con `-fvisibility=hidden` (accesso diretto, niente
-tabelle); il programma la usa tramite un puntatore (`-DX86_CPU_ESTERNA`: `X` diventa `(*x86_X)`). L'ordine
-delle tabelle viene dalla traduzione, quindi l'**impronta** (sha1 degli elenchi più le opzioni) deve essere
-uguale sui due lati, e anche la misura di `x86_cpu`: se no la libreria non si collega e il programma dice
-"va preparato di nuovo". La libreria non ha bisogno di nient'altro: libc e libm su Linux (solo simboli
-GLIBC_2.2.5 con zig), la UCRT su Windows. Le librerie di sistema (SDL, OpenGL) restano nel programma.
+**How the program and the library talk.** Only through two tables of addresses (see "Library mode" in [`cpu/x86/`](../../cpu/x86/README.md)): the
+*external* one (imported functions, `x86_eccezione` and the others in x86rt.h, the game functions that the project rewrites) and the *internal*
+one (`x86_chiama`, every translated function, the `_originale` of the rewritten ones). The CPU (`X`) lives in the library, which is compiled with
+`-fvisibility=hidden` (direct access, no tables); the program uses it through a pointer (`-DX86_CPU_ESTERNA`: `X` becomes `(*x86_X)`). The order
+of the tables comes from the translation, so the **fingerprint** (sha1 of the lists plus the options) has to be the same on both sides, and so
+does the size of `x86_cpu`; otherwise the library isn't linked and the program says that it has to be prepared again. The library needs nothing
+else: libc and libm on Linux (only GLIBC_2.2.5 symbols with zig), the UCRT on Windows. System libraries (SDL, OpenGL) stay in the program.
 
-**La libreria sul PC di chi gioca: `prepara.py`.** Traduce l'eseguibile importato e compila
-`DATI/codice/tradotto.so|dll` con zig, in parti compilate in parallelo, scrivendo righe `progress 0.42 Compiling
-the game code (3/8)`; `DATI/codice/impronta.txt` si scrive solo alla fine (e si toglie prima di cominciare), e
-se c'è già con la stessa impronta non rifà niente. Non si lancia a mano: lo lancia `avvio`, dalla cartella
-`prepara/` accanto a sé (o da `WINFINTO_PREPARA`):
+**The library on the player's PC: `prepara.py`.** It translates the imported executable and compiles `DATA/codice/tradotto.so|dll` with zig, in
+parts compiled in parallel, printing lines like `progress 0.42 Compiling the game code (3/8)`. `DATA/codice/impronta.txt` ("fingerprint") is
+written only at the end (and removed before starting); if it's already there with the same fingerprint, nothing is redone. You don't run it by
+hand: `avvio` does, from the `prepara/` folder next to itself (or from `WINFINTO_PREPARA`):
 
-- con `--prepara` (RecompLauncher): prima l'importazione dei dati (righe `progress` da 0 a 0,2), poi la
-  preparazione del codice (da 0,2 a 1); `wrong-input game ...` se la copia non va; registro in
-  `DATI/logs/preparazione.txt`;
-- all'avvio normale, se i dati ci sono ma il codice manca o è di un'altra traduzione: pagina **Preparing the
-  game** con la barra (`win_pagina_attesa`), poi il gioco parte.
+- with `--prepara` (RecompLauncher): first the import of the data (`progress` lines from 0 to 0.2), then the preparation of the code (from 0.2 to
+  1); `wrong-input game ...` if the copy isn't right; its log is `DATA/logs/preparazione.txt`;
+- at a normal start, if the data is there but the code is missing or belongs to another translation: the **Preparing the game** page with a
+  progress bar (`win_pagina_attesa`), then the game starts.
 
-La cartella `prepara/` la mette insieme `cartella_prepara.py`:
+`cartella_prepara.py` puts the `prepara/` folder together:
 
 ```
-python3 cartella_prepara.py --congela -o dist                       # prepara.py con PyInstaller (questo sistema)
+python3 cartella_prepara.py --congela -o dist                       # prepara.py with PyInstaller (for this system)
 python3 cartella_prepara.py --sistema linux --descrittore lavoro/libreria.json \
     --prepara dist/prepara --zig $(python3 -c "import ziglang, os; print(os.path.dirname(ziglang.__file__))") \
     -o lavoro/prepara
 ```
 
-Dentro: il programma impacchettato con PyInstaller (Python, capstone, traduttore: circa 30 MB), zig ridotto
-alle parti che servono per quel sistema (glibc o mingw, intestazioni, `std` e `compiler_rt`: circa 230 MB,
-70 compressi), `x86/x86rt.h` e `libreria.json`. `prepara/versione.txt` è l'impronta dei sorgenti che decidono la
-traduzione (`prepara.py`, `winfinto.py`, `pe.py`, `interfacce_directx.py`, `x86_a_c.py`): una cartella fatta
-da sorgenti diversi da quelli di chi impacchetta viene rifiutata. PyInstaller non impacchetta per Windows da
-Linux: lo fa il workflow `.github/workflows/prepara-windows.yml` (artefatto `prepara-windows`, a ogni push che
-cambia quei sorgenti, o a mano). zig per Windows: il pacchetto `ziglang` di PyPI per `win_amd64`
-(`pip download ziglang --platform win_amd64 --only-binary=:all: --no-deps`, poi si scompatta il `.whl`).
-Nell'AppImage la cartella va accanto al programma, in `usr/bin/` (`appimage.py --accanto lavoro/prepara`); nello
-zip per Windows accanto all'`.exe`.
+(`--congela` = freeze, `--sistema` = system, `--descrittore` = descriptor.) Inside there are the program packed with PyInstaller (Python, capstone,
+the translator: about 30 MB), zig cut down to the parts that system needs (glibc or mingw, headers, `std` and `compiler_rt`: about 230 MB, 70
+compressed), `x86/x86rt.h` and `libreria.json`. `prepara/versione.txt` is the fingerprint of the sources that decide the translation
+(`prepara.py`, `winfinto.py`, `pe.py`, `interfacce_directx.py`, `x86_a_c.py`): a folder made from different sources than those of whoever builds
+the package is refused. PyInstaller can't pack for Windows from Linux, so the first command has to run on Windows. For zig on Windows, take the
+`ziglang` package from PyPI for `win_amd64` (`pip download ziglang --platform win_amd64 --only-binary=:all: --no-deps`, then unpack the `.whl`).
+In the AppImage the folder goes next to the program, in `usr/bin/` (`appimage.py --accanto lavoro/prepara`, "alongside"); in the Windows zip, next
+to the `.exe`.
 
-Prove su Ultim@te Race Pro (nota 68 del progetto), su un computer a 2 processori: traduzione e compilazione
-con zig in circa 80 secondi (Linux) e 2 minuti la prima volta su Windows (zig compila anche la sua libreria C);
-menu e gara uguali alla versione con il codice dentro, anche con Wine. La libreria Windows fatta con zig
-all'inizio sbagliava (DirectDraw rifiutava le superfici): `rintl` della libreria C di zig per Windows non guarda
-la parola di controllo dell'x87, e il gioco arrotonda verso lo zero. Ora x86rt.h usa le istruzioni x87
-(`frndint`, `fsqrt`, `fscale`, `fprem`) invece della libreria matematica.
+Tests on Ultim@te Race Pro, on a computer with 2 processors: translating and compiling with zig takes about 80 seconds on Linux, and 2 minutes the
+first time on Windows (zig compiles its C library too). Menus and races are the same as in the version with the code inside, with Wine too. At
+first the Windows library made with zig got things wrong (DirectDraw refused the surfaces): `rintl` in zig's C library for Windows doesn't look at
+the x87 control word, and the game rounds toward zero. Now x86rt.h uses the x87 instructions (`frndint`, `fsqrt`, `fscale`, `fprem`) instead of the
+math library.
 
-I pad si leggono solo tramite il sistema (evdev su Linux): la SDL ha HIDAPI spento, perché con
-HIDAPI certi pad (per esempio gli Xbox via USB) comparivano due volte, con quello del sistema muto.
-Chi lo vuole: variabile d'ambiente `SDL_JOYSTICK_HIDAPI=1`.
+Gamepads are read only through the system (evdev on Linux). SDL's HIDAPI is off, because with it some gamepads (Xbox ones over USB, for example)
+appeared twice, and the system's one was silent. If you want it: environment variable `SDL_JOYSTICK_HIDAPI=1`.
 
-### Nel browser (WebAssembly)
+### In the browser (WebAssembly)
 
-`costruisci --web` compila tutto con Emscripten per il browser: `avvio.js` e `avvio.wasm`, da
-caricare in una pagina con una `<canvas id="canvas">` (un esempio è la pagina di prova di
-Ultim@te Race Pro, `port/web/index.html` del suo progetto). `--opzione-web=...` passa altre
-opzioni al collegamento (per esempio `--opzione-web=--profiling-funcs` per vedere i nomi delle
-funzioni nel profilo del browser).
+`costruisci --web` compiles everything for the browser with Emscripten: `avvio.js` and `avvio.wasm`, to load in a page with a
+`<canvas id="canvas">` (Ultim@te Race Pro's page is an example, `port/web/index.html` in its project). `--opzione-web=...` passes other options to the
+link step (for example `--opzione-web=--profiling-funcs`, to see function names in the browser's profiler).
 
 ```
-python3 winfinto.py costruisci GIOCO.EXE mio.c -o lavoro/web --glide --web
+python3 winfinto.py costruisci GAME.EXE mine.c -o lavoro/web --glide --web
 ```
 
-Serve Emscripten (provato con la 4.0.0; con emsdk: `./emsdk install 4.0.0 && ./emsdk activate 4.0.0
-&& source ./emsdk_env.sh`). La SDL2 è quella di Emscripten (`-sUSE_SDL=2`), che la prima volta la
-scarica da GitHub. Il C tradotto si compila con `-O2` (un paio di minuti) e la traduzione è tenuta
-a parte da quella per Linux (l'impronta lo sa).
+It needs Emscripten (tested with 4.0.0; with emsdk: `./emsdk install 4.0.0 && ./emsdk activate 4.0.0 && source ./emsdk_env.sh`). SDL2 is
+Emscripten's (`-sUSE_SDL=2`), which downloads it from GitHub the first time. The translated C is compiled with `-O2` (a couple of minutes), and its
+translation is kept apart from the one for Linux.
 
-Come funziona:
+How it works:
 
-- **Memoria.** In WebAssembly un puntatore è un indirizzo a 32 bit della memoria lineare: il
-  programma tradotto usa i suoi indirizzi come sono. La parte bassa della memoria, fino a
-  `WEB_FINE_ZONE` (576 MB, in `winfinto_os.h`), è sua: eseguibile, memoria dinamica (512 MB),
-  pila, file mappati. Il nostro codice C, la sua pila e la sua memoria stanno sopra
-  (`-sGLOBAL_BASE`). Il browser occupa davvero solo le pagine usate.
-- **x87 in double.** In WebAssembly `long double` è a 128 bit calcolato in software, lentissimo:
-  `x86rt.h` usa `double` (tipo `x86_fl`), cioè 53 bit di mantissa invece di 64, come un x87
-  con la precisione a 53 bit che Windows imposta all'avvio. L'arrotondamento all'intero segue la
-  parola di controllo a mano (WebAssembly non cambia modo di arrotondamento).
-- **Il ciclo del programma.** Il browser disegna e legge i tasti solo quando il programma gli
-  restituisce il controllo. Con JSPI (JavaScript Promise Integration, `-sJSPI`) la pila di
-  WebAssembly si sospende: a ogni immagine finita fino al fotogramma successivo del browser
-  (`os_web_fotogramma`), e, se il programma lavora da più di 8 ms senza mostrare niente, ogni 32
-  chiamate a Windows (`os_web_respira`: chi aspetta un tasto o la fine di un suono lo fa chiamando
-  Windows in un ciclo). `Sleep` aspetta davvero, lasciando lavorare il browser.
-- **Immagine 3D a parte.** Il browser mostra la tela ogni volta che riprende il controllo, anche a
-  metà immagine: l'immagine 3D si fa sempre in un framebuffer a parte (con l'antialias, se
-  chiesto) e si copia sulla tela solo quando è finita.
-- **OpenGL vecchio su WebGL 2.** `winfinto_gles.c` rifà quello che manca a WebGL 2 (OpenGL ES
-  3.0): `glBegin`/`glEnd` (con i quadrilateri), le matrici e `glOrtho`, `glPushAttrib`, gli stati
-  fissi (`GL_TEXTURE_2D`...), e riscrive gli shader GLSL 1.20 in GLSL ES 1.00 (`gl_Vertex`,
-  `gl_Color`, `gl_MultiTexCoord0/1` diventano attributi). Gli strati SDL non cambiano.
-- **File.** Il programma vede il file system di Emscripten: la pagina ci mette i file del gioco
-  (`Module.FS`) prima di chiamare `Module.callMain(argomenti)` (il programma non parte da solo:
-  `-sINVOKE_RUN=0`).
+- **Memory.** In WebAssembly a pointer is a 32-bit address in linear memory, so the translated program uses its addresses as they are. The low part
+  of the memory, up to `WEB_FINE_ZONE` (576 MB, in `winfinto_os.h`), is the program's: executable, dynamic memory (512 MB), stack, mapped files. Our C
+  code, its stack and its memory are above (`-sGLOBAL_BASE`). The browser really uses only the pages that are touched.
+- **x87 as double.** In WebAssembly `long double` is 128 bits computed in software, which is very slow. `x86rt.h` uses `double` (type `x86_fl`): 53 bits
+  of mantissa instead of 64, like an x87 at the 53-bit precision that Windows sets at startup. Rounding to integer follows the control word by hand
+  (WebAssembly can't change its rounding mode).
+- **The program's loop.** The browser draws and reads keys only when the program gives control back. With JSPI (JavaScript Promise Integration,
+  `-sJSPI`) WebAssembly's stack can be suspended: at every finished image, until the browser's next frame (`os_web_fotogramma`), and, if the program
+  works for more than 8 ms without showing anything, every 32 calls to Windows (`os_web_respira`: programs that wait for a key or for the end of a
+  sound do it by calling Windows in a loop). `Sleep` really waits and lets the browser work.
+- **3D image apart.** The browser shows the canvas whenever it gets control back, even halfway through an image. So the 3D image is always made in a
+  separate framebuffer (with antialiasing, if asked for) and copied to the canvas only when it's finished.
+- **Old OpenGL on WebGL 2.** `winfinto_gles.c` provides what WebGL 2 (OpenGL ES 3.0) lacks: `glBegin`/`glEnd` (with quads), matrices and `glOrtho`,
+  `glPushAttrib`, fixed state (`GL_TEXTURE_2D`...). It also rewrites GLSL 1.20 shaders as GLSL ES 1.00 (`gl_Vertex`, `gl_Color` and
+  `gl_MultiTexCoord0/1` become attributes). The SDL layers don't change.
+- **Files.** The program sees Emscripten's file system: the page puts the game's files there (`Module.FS`) before calling
+  `Module.callMain(arguments)` (the program doesn't start by itself: `-sINVOKE_RUN=0`).
+- **Files on demand.** Before looking for a file in a connected folder, the program calls `Module.webFile(root, rest)`, if the page has defined it. `root`
+  is the real folder (`/cd/GAME`) and `rest` the path in Windows style (`\\BNK\\TRACK1.BD`). If the page returns a Promise, the program waits, so the page
+  can write the file to `Module.FS` only when it's needed instead of loading all the data at startup. It doesn't apply to folder listings.
+- **The page.** [`web/`](web/README.md) has the pieces for a self-contained page: reading files from the player's CD (ISO, BIN/CUE, zip), storage in the
+  browser, on-screen buttons, menus and pages in HTML.
+- **Menus and pages in HTML.** If the page defines `Module.webMenu` and `Module.webPagina` (`web/menu.js` does), the start menu (`--menu`), the in-game menu
+  (Tab, the gamepad's Guide button, or `Module._web_apri_menu()` from a button on the page) and the project's pages (`win_pagina`) aren't drawn with WebGL.
+  Items and rows go to the page as JSON, and the program stays stopped (JSPI) until a button is chosen, with time and sound stopped as on the PC. Every
+  changed value comes back with `Module._web_imposta(key, value)`, which applies it and saves it to the settings file. The browser has no "Full screen" and
+  "Vertical sync" items (the page decides those).
+- **Screens in HTML.** If the page also defines `Module.webSchermata` (`web/menu.js` does), `win_schermata_mostra` passes the screen to the page as JSON
+  (bars, choices, buttons, table; picture and background as addresses in memory, RGBA) and the program stays stopped; the music goes on, as on the PC.
+  While the screen is open the page calls `_web_schermata_valore(r, n)`, `_web_schermata_testo(r, text)` and `_web_schermata_conferma(r)`, which call the
+  project's `cambiata` (changed) and `conferma` (confirm), then reads everything again with `_web_schermata_stato()` (JSON) and redraws the screen; on
+  leaving, `_web_schermata_fine(focus, key)`. Those functions run while the main stack is suspended. Meanwhile `os_web_senza_cedere` ("without yielding")
+  keeps the program from suspending again (`os_web_respira`, `os_web_fotogramma` and `Sleep` return at once), because a call that isn't "promising" can't
+  suspend.
 
-- **File a richiesta.** Prima di cercare un file in una cartella collegata, il programma chiama
-  `Module.webFile(radice, resto)`, se la pagina l'ha definita: `radice` è la cartella vera
-  (`/cd/GIOCO`) e `resto` il percorso alla maniera di Windows (`\\BNK\\PISTA1.BD`). Se la pagina
-  restituisce una Promise, il programma aspetta: così la pagina scrive il file in `Module.FS` solo
-  quando serve, invece di caricare tutti i dati all'avvio. Non vale per gli elenchi di cartelle.
-- **La pagina.** In [`web/`](web/README.md) ci sono i pezzi per una pagina indipendente: lettura dei
-  file dal CD di chi gioca (ISO, BIN/CUE, zip), deposito nel browser, tasti sullo schermo, menu e pagine in HTML.
-- **Menu e pagine in HTML.** Se la pagina definisce `Module.webMenu` e `Module.webPagina` (lo fa `web/menu.js`),
-  il menu iniziale (`--menu`), quello durante il gioco (Tab, Guide del pad, o `Module._web_apri_menu()` da un
-  pulsante della pagina) e le pagine del progetto (`win_pagina`) non si disegnano con WebGL: le voci e le righe
-  passano alla pagina in JSON e il programma resta fermo (JSPI) finché non si sceglie un pulsante, con tempo e
-  suono fermi come sul PC. Ogni valore cambiato torna con `Module._web_imposta(chiave, valore)`, che lo applica
-  e lo salva nel file delle impostazioni. Nel browser non ci sono le voci "Full screen" e "Vertical sync"
-  (le decide la pagina).
-- **Schermate in HTML.** Se la pagina definisce anche `Module.webSchermata` (lo fa `web/menu.js`), `win_schermata_mostra`
-  passa la schermata alla pagina in JSON (barre, scelte, pulsanti, tabella, immagine e sfondo come indirizzi nella memoria,
-  RGBA) e il programma resta fermo; la musica continua come sul PC. Mentre è aperta, la pagina chiama
-  `_web_schermata_valore(r, n)`, `_web_schermata_testo(r, testo)` e `_web_schermata_conferma(r)`, che chiamano
-  `cambiata` e `conferma` del progetto, poi rilegge tutto con `_web_schermata_stato()` (JSON) e rimostra la
-  schermata; uscendo, `_web_schermata_fine(fuoco, tasto)`. Quelle funzioni girano con la pila principale sospesa:
-  mentre girano `os_web_senza_cedere` impedisce al programma di sospendersi di nuovo (`os_web_respira`,
-  `os_web_fotogramma`, `Sleep` tornano subito), perché una chiamata che non è "promising" non può sospendersi.
+For the page: `Module.web3d` says whether the last image was 3D, and `Module.onWeb3d(yes)` is called when that changes (for example, to show the on-screen
+controls only during a race). For testing: `Module.webFotogrammi` (images shown), `Module.webLavoroMs` (milliseconds spent in the program, without waits),
+`Module._web_stato(0/1/2)` (the mouse as the program sees it: x, y, buttons).
 
-Per la pagina: `Module.web3d` dice se l'ultima immagine era 3D, e `Module.onWeb3d(si)` viene chiamata quando cambia (per esempio per mostrare i comandi sullo schermo solo in gara). Per le prove: `Module.webFotogrammi` (immagini mostrate), `Module.webLavoroMs`
-(millisecondi passati nel programma, senza le attese), `Module._web_stato(0/1/2)` (il mouse come lo
-vede il programma: x, y, tasti).
+Browsers: JSPI is needed, so Chrome and Edge from 137 (on Android too), Samsung Internet 30, Firefox from 153; Safari and iOS don't have it yet.
 
-Browser: serve JSPI, cioè Chrome ed Edge dalla 137 (anche su Android), Samsung Internet 30,
-Firefox dalla 153; Safari e iOS non ancora.
+### Limits
 
-### Limiti
-
-- Linux x86-64, Windows a 64 bit e browser (WebAssembly con JSPI); su Linux il programma va compilato
-  a posizione indipendente (`-fPIE -pie`, lo fa `costruisci`), perché l'immagine del gioco occupa i
-  suoi indirizzi originali.
-- Nel browser: niente pila delle funzioni nei messaggi d'errore, niente pagina di importazione
-  (i file li mette la pagina), niente CD vero; l'x87 lavora in double.
-- Su Windows: la pila delle funzioni nei messaggi d'errore non c'è; i percorsi con caratteri non
-  ASCII probabilmente non funzionano; la musica non si legge dal CD vero (solo BIN/CUE o WAV);
-  `--importa` non stampa niente (il programma non ha una finestra di testo).
-- Un thread solo: `CreateThread` non c'è, le sezioni critiche non fanno niente.
-- Senza `--sdl` niente si vede né si sente: le immagini si salvano su file, il suono non parte.
-- La finestra mostra solo schermi a 16 bit; le palette (schermi a 8 bit) non ci sono ancora.
-- Il mouse si legge con i messaggi e con `GetCursorPos`; il mouse di DirectInput non c'è.
-- Direct3D non c'è; Glide sì (`--glide`), con i limiti scritti sopra.
-- Senza `--sdl` nessun joystick risulta collegato (un progetto può riempire `win_pad[]` da sé).
-- Niente vibrazione né effetti di forza (`CreateEffect` resta finto).
-- Le funzioni con un numero variabile di argomenti (`wsprintfA`) vanno scritte a mano.
-- Musica del CD: solo `mciSendStringA` (non `mciSendCommandA`), solo il dispositivo `cdaudio`;
-  niente controllo del volume da parte del programma (`auxSetVolume`).
+- Linux x86-64, 64-bit Windows and the browser (WebAssembly with JSPI). On Linux the program has to be compiled as position-independent (`-fPIE -pie`;
+  `costruisci` does it), because the game's image takes its original addresses.
+- In the browser: no function stack in error messages, no import page (the page provides the files), no real CD; the x87 works in double.
+- On Windows: no function stack in error messages; paths with non-ASCII characters need Windows 10 1903 or later and a manifest that asks for UTF-8
+  (Ultim@te Race Pro's is `port/manifesto.xml`); music can't be read from the real CD (only BIN/CUE or WAV); `--importa` prints nothing in a console
+  (the program has no text window).
+- One thread only: there is no `CreateThread`, and critical sections do nothing.
+- Without `--sdl` nothing is seen or heard: images are saved to files, and sound doesn't start.
+- The window shows only 16-bit screens; palettes (8-bit screens) aren't there yet.
+- The mouse is read with messages and `GetCursorPos`; there is no DirectInput mouse.
+- There is no Direct3D; there is Glide (`--glide`), with the limits given above.
+- Without `--sdl` no joystick is connected (a project can fill `win_pad[]` itself).
+- No vibration or force effects (`CreateEffect` stays fake).
+- Functions with a variable number of arguments (`wsprintfA`) have to be written by hand.
+- CD music: only `mciSendStringA` (not `mciSendCommandA`) and only the `cdaudio` device; the program can't control the volume (`auxSetVolume`).
 
 ## interfacce_directx.py
 
 ```
-python3 interfacce_directx.py                       (elenco delle interfacce)
-python3 interfacce_directx.py IDirectDrawSurface    (metodi con lo spostamento)
+python3 interfacce_directx.py                       (list of the interfaces)
+python3 interfacce_directx.py IDirectDrawSurface    (methods with their offset)
 ```
 
-Contiene `IDirectDraw` (anche 2), `IDirectDrawSurface` (anche 2 e 3), `IDirectDrawPalette`,
-`IDirectDrawClipper`, `IDirectSound`, `IDirectSoundBuffer`, `IDirectInput`, `IDirectInputDevice`
-(anche 2), `IDirectPlay` (2 e 3), `IDirect3D`. Le versioni successive di un'interfaccia aggiungono
-metodi in fondo, quindi una tabella sola vale per tutte. Mancano le interfacce di Direct3D per il
-disegno (device, viewport, execute buffer).
+It contains `IDirectDraw` (and 2), `IDirectDrawSurface` (and 2 and 3), `IDirectDrawPalette`, `IDirectDrawClipper`, `IDirectSound`,
+`IDirectSoundBuffer`, `IDirectInput`, `IDirectInputDevice` (and 2), `IDirectPlay` (2 and 3) and `IDirect3D`. Later versions of an interface add methods at
+the end, so a single table works for all of them. Direct3D's drawing interfaces (device, viewport, execute buffer) are missing.
 
-`ARGOMENTI` dà, per le stesse interfacce tranne DirectPlay, il numero di argomenti di ogni metodo
-(senza contare l'oggetto): lo usa `winfinto.py`. `IDirectDraw2` ha una voce sua perché
-`SetDisplayMode` passa da tre a cinque argomenti.
+`ARGOMENTI` gives the number of arguments of each method (not counting the object) for the same interfaces except DirectPlay; `winfinto.py` uses it.
+`IDirectDraw2` has its own entry because `SetDisplayMode` goes from three to five arguments.
 
-## Scoperte
+## What we learned
 
-**Codice automodificante nei renderer software.** In Ultim@te Race Pro la sezione `.text` è scrivibile
-e 233 operandi vengono riscritti, tutti in una zona di circa 9.000 istruzioni: sono i cicli interni
-del disegno dei poligoni, dove prima di ogni poligono vengono "stampate" le costanti al posto del
-segnaposto `0x12345678`. Cercare quel valore nel disassemblato è un modo rapido per trovare zone simili.
+**Self-modifying code in software renderers.** In Ultim@te Race Pro the `.text` section is writable and 233 operands get rewritten, all in an area of about
+9,000 instructions. They are the inner loops that draw polygons, where the constants are "stamped" over the placeholder `0x12345678` before each polygon.
+Searching the disassembly for that value is a quick way to find similar areas.
 
-**Renderer caricati a richiesta.** Lo stesso gioco non importa Glide: carica `GLIDE2X.DLL` (3dfx) e
-`SGL.DLL` (PowerVR) con `LoadLibrary` e ne cerca le funzioni per nome. L'elenco dei nomi dice
-esattamente quali funzioni andrebbero riscritte per sostituire quella libreria.
+**Renderers loaded on demand.** The same game doesn't import Glide: it loads `GLIDE2X.DLL` (3dfx) and `SGL.DLL` (PowerVR) with `LoadLibrary` and looks up
+their functions by name. The list of names says exactly which functions have to be rewritten to replace that library.
 
-**Le chiamate di creazione sono poche.** `DirectDrawCreate`, `DirectSoundCreate`, `DirectInputCreateA`
-compaiono una volta sola: gli oggetti nascono in un punto e vengono tenuti in variabili globali o in
-una struttura, e questo rende praticabile sostituirli.
+**There are few creation calls.** `DirectDrawCreate`, `DirectSoundCreate` and `DirectInputCreateA` appear only once: objects are born in one place and kept in
+global variables or in a structure, which makes replacing them practical.
 
-**Un gioco del 1998 tradotto in C parte davvero.** Ultim@te Race Pro, tradotto con `x86_a_c.py` e
-collegato a `winfinto`, supera l'avvio del runtime, crea la finestra, apre il suo archivio dei dati,
-riconosce la scheda 3dfx finta, mostra il filmato iniziale e i menu, risponde a mouse e tastiera,
-salva le impostazioni ed esce pulito dai titoli di coda: 74 milioni di chiamate a Windows in
-mezzo minuto, con 140 funzioni scritte da noi.
+**A 1998 game translated to C really starts.** Ultim@te Race Pro, translated with `x86_a_c.py` and linked to `winfinto`, gets through the runtime's startup,
+creates its window, opens its data archive, recognizes the fake 3dfx card, shows the opening movie and the menus, answers to mouse and keyboard, saves its
+settings, and exits cleanly from the credits: 74 million calls to Windows in half a minute, with 140 functions that we wrote.
 
-**Far girare il programma trova gli errori che il confronto a funzioni isolate non vede.** La
-prima immagine JPEG faceva saltare il gioco a un indirizzo senza senso: `call [esp+0x58]` leggeva
-la destinazione dopo aver messo sullo stack l'indirizzo di ritorno, cioè dalla casella accanto. Nel
-confronto con l'emulatore le chiamate sono finte e l'errore non si vedeva; la pila delle funzioni e
-un debugger sul programma tradotto l'hanno trovato in pochi minuti.
+**Running the program finds errors that comparing isolated functions doesn't.** The first JPEG image made the game jump to a meaningless address:
+`call [esp+0x58]` read its destination after pushing the return address, so from the slot next to it. In the comparison with the emulator calls are fake, and
+the error didn't show; the function stack and a debugger on the translated program found it in minutes.
 
-**Glide si traduce in OpenGL quasi parola per parola.** Ultim@te Race Pro usa 45 funzioni di
-Glide; con lo strato su OpenGL la gara si gioca, con nebbia, trasparenze, cruscotto e mappa, a
-più di 80 immagini al secondo anche su un OpenGL solo software (llvmpipe). Le risposte finte di
-prima ("riuscito", senza fare niente) bastavano già a far girare tutta la gara al buio: il gioco
-non controlla quasi mai quello che Glide restituisce.
+**Glide translates to OpenGL almost word for word.** Ultim@te Race Pro uses 45 Glide functions. With the layer on OpenGL the race can be played, with fog,
+transparency, dashboard and map, at more than 80 frames per second even on a software-only OpenGL (llvmpipe). The earlier fake answers ("done", doing nothing)
+were already enough to run the whole race in the dark: the game hardly ever checks what Glide returns.
 
-**Un joystick finto blocca la gara.** Con `joyGetDevCapsA` e `joyGetPosEx` che rispondevano
-"riuscito", il gioco credeva di avere un joystick collegato; ora rispondono "nessun driver" e
-"scollegato". Adesso un joystick c'è davvero solo se c'è un pad.
+**A fake joystick blocks the race.** With `joyGetDevCapsA` and `joyGetPosEx` answering "done", the game believed that a joystick was connected. Now there is a
+joystick only if there is a gamepad; otherwise they answer "no driver" and "unplugged".
 
-**La fisica di Ultim@te Race Pro dipende dalle immagini al secondo, sopra le 100.** Il cronometro
-no: il gioco misura il tempo fra un'immagine e l'altra. Ma la fisica avanza a passi di 10 ms al
-massimo, e con passi più corti dà risultati diversi: sopra i 100 fps ogni immagine è un passo solo,
-più corto, e l'auto accelera meno (a 165 fps il 15% in meno, a 400 la metà). Con `--fps-max 20` e
-30 non si vedeva; l'ha mostrato `--fps-finti`. Il progetto la corregge con passi fissi di 10 ms
-(nota 25 del progetto).
+**Above 100 frames per second, the physics of Ultim@te Race Pro depends on the frame rate.** The race timer doesn't: the game measures the time between one
+image and the next. But physics moves in steps of 10 ms at most, and shorter steps give different results. Above 100 fps every frame is a single, shorter
+step, and the car accelerates less (15% less at 165 fps, half at 400). With `--fps-max 20` and 30 nothing showed; `--fps-finti` revealed it. The port fixes it
+with constant 10 ms steps (`port/fisica.c`).
 
-**La musica di Ultim@te Race Pro è una traccia sola.** Il gioco apre `cdaudio`, chiede posizione e
-lunghezza della traccia 2 e la suona da lì alla fine; per ripeterla mette una sveglia
-(`SetTimer`) lunga quanto la traccia, che la fa ripartire, fino a 10.000 volte. Non usa `notify`
-e non controlla mai a che punto è: basta che posizione e durata siano coerenti.
+**The music of Ultim@te Race Pro is a single track.** The game opens `cdaudio`, asks for the position and length of track 2 and plays it from there to the end.
+To repeat it, it sets a timer (`SetTimer`) as long as the track, which starts it again, up to 10,000 times. It doesn't use `notify` and never checks how far
+along it is: position and length only have to be consistent.
 
-**Lo stesso gioco legge il joystick in due modi.** Ultim@te Race Pro chiede a WINMM se c'è un
-joystick (`joyGetPosEx`), ma in gara lo legge con DirectInput:
-`EnumDevices` per trovarlo, il formato `c_dfDIJoystick`, assi da -1000 a 1000. Con solo WINMM il
-joystick risultava collegato ma in gara non succedeva niente. Leggere il formato dei dati che il
-programma passa a `SetDataFormat` (invece di supporre `DIJOYSTATE`) fa funzionare anche i
-formati fatti a mano.
+**The same game reads the joystick in two ways.** Ultim@te Race Pro asks WINMM whether there is a joystick (`joyGetPosEx`), but in the race it reads it with
+DirectInput: `EnumDevices` to find it, the `c_dfDIJoystick` format, axes from -1000 to 1000. With WINMM alone the joystick appeared connected but did nothing in
+the race. Reading the data format that the program passes to `SetDataFormat`, instead of assuming `DIJOYSTATE`, makes custom formats work too.
 
-**Un clic può durare meno di un giro del programma.** Il gioco legge il mouse con `GetCursorPos`
-e `GetAsyncKeyState`: se pressione e rilascio arrivano insieme, lo stato "premuto adesso" non lo
-vede nessuno. Serve anche il bit basso di `GetAsyncKeyState`, "premuto dall'ultima volta".
+**A click can be shorter than one round of the program.** The game reads the mouse with `GetCursorPos` and `GetAsyncKeyState`. If press and release arrive
+together, nobody sees the "pressed now" state. The low bit of `GetAsyncKeyState`, "pressed since last time", is needed too.
 
-**`QueryInterface` decide quanti argomenti ha un metodo.** Il gioco crea `IDirectDraw`, chiede
-`IDirectDraw2` e poi chiama `SetDisplayMode` con cinque argomenti: se l'oggetto finto resta il
-primo, lo stack si sbilancia di otto byte e il guasto compare molto dopo, come un registro salvato
-che torna sbagliato.
+**`QueryInterface` decides how many arguments a method has.** The game creates `IDirectDraw`, asks for `IDirectDraw2` and then calls `SetDisplayMode` with five
+arguments. If the fake object stays the first kind, the stack goes off by eight bytes and the damage shows up much later, as a saved register that comes back
+wrong.
 
-**Il codice d'errore di `LoadLibrary` conta.** Per cercare la scheda PowerVR il gioco carica
-`SGL.DLL` e considera normale solo l'errore 1157 (`ERROR_DLL_NOT_FOUND`, quello di Windows 9x): con
-qualsiasi altro codice (126 sui Windows della famiglia NT) mostra il messaggio "3D Accelerator
-Mismatch".
+**The error code of `LoadLibrary` matters.** To look for a PowerVR card the game loads `SGL.DLL` and considers only error 1157 normal (`ERROR_DLL_NOT_FOUND`, the
+one from Windows 9x). With any other code (126 on the Windows NT family) it shows the message "3D Accelerator Mismatch".
 
-**I menu passano da DirectDraw anche con la scheda 3dfx.** Schermate e filmati vengono disegnati
-su superfici di DirectDraw, convertendo i pixel a mano fra superfici a 24 e a 16 bit con `Lock`.
+**Menus go through DirectDraw even with a 3dfx card.** Screens and movies are drawn on DirectDraw surfaces, converting pixels by hand between 24 and 16-bit
+surfaces with `Lock`.
 
-## Dopo la ricognizione
+## After the survey
 
-Per la ricompilazione statica (tradurre il codice in C e verificarlo funzione per funzione) vedi
-[`cpu/x86/`](../../cpu/x86/), che usa `pe.py` per leggere l'eseguibile.
+For static recompilation (translating the code to C and checking it function by function) see [`cpu/x86/`](../../cpu/x86/), which uses `pe.py` to read the
+executable.

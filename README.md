@@ -75,11 +75,11 @@ Start the program with `--dati FOLDER` to keep everything in another folder. Rec
 All the port's code is here. The game's isn't: it's translated from your own copy when you build.
 
 - `port/`: the port itself. The game functions rewritten by hand (physics, menus, championship, controls, drawing), the build scripts and the browser page.
-- `retro-tools/cpu/x86/`: the static recompiler, from x86 machine code to C, and the tool that checks each translated function against the original in an emulator.
-- `retro-tools/sistemi/windows/`: the compatibility layer that stands in for Windows 98, DirectX and 3dfx Glide, on SDL 2 and OpenGL.
+- [`retro-tools/cpu/x86/`](retro-tools/cpu/x86/): the static recompiler, from x86 machine code to C, and the tool that checks each translated function against the original in an emulator.
+- [`retro-tools/sistemi/windows/`](retro-tools/sistemi/windows/): the compatibility layer that stands in for Windows 98, DirectX and 3dfx Glide, on SDL 2 and OpenGL.
 - `pubblico/`: the files that go into the downloads.
 
-Comments and script messages are in Italian. Some mention `note/`, the working notes, which aren't in this repository.
+Each tool has a README in English. Names, comments and script messages in the code are still in Italian. Some mention `note/`, the working notes, which aren't in this repository.
 
 **Run it on Linux** (Ubuntu, Debian or Mint):
 
