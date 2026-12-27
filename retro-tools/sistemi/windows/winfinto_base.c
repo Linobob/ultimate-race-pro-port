@@ -255,7 +255,8 @@ WIN_BASE(KERNEL32, QueryPerformanceFrequency) { M64(a[0]) = 1193182; return VERO
 WIN_BASE(KERNEL32, QueryPerformanceCounter)
 {
     WIN_RESPIRA();
-    M64(a[0]) = (uint64_t)((__uint128_t)microsecondi() * 1193182u / 1000000u);
+    uint64_t us = microsecondi();        /* secondi e resto a parte: il prodotto intero non sta in 64 bit */
+    M64(a[0]) = us / 1000000u * 1193182u + us % 1000000u * 1193182u / 1000000u;
     return VERO;
 }
 WIN_BASE(KERNEL32, Sleep)
@@ -270,7 +271,8 @@ WIN_BASE(KERNEL32, Sleep)
 }
 static void ora_di_sistema(uint32_t p, int locale)
 {
-    time_t ora = time(NULL);
+    const char *finto = getenv("WINFINTO_OROLOGIO");        /* orologio finto: sempre la stessa data */
+    time_t ora = finto && !strcmp(finto, "finto") ? 883612800 + (time_t)(win_orologio_us() / 1000000u) : time(NULL);
     struct tm t;
     if (locale) localtime_r(&ora, &t); else gmtime_r(&ora, &t);
     M16(p) = (uint16_t)(t.tm_year + 1900); M16(p + 2) = (uint16_t)(t.tm_mon + 1);

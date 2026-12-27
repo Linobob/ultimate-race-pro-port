@@ -166,6 +166,8 @@ void win_voci_di_base(void)
                       "How menus and loading screens are enlarged: blocky pixels, sharp (even pixels with soft edges) or smooth.");
     win_aggiungi_voce("cd-volume", "CD music volume", "0|20|40|60|80|100|120|150|200",
                       "off|20%|40%|60%|80%|100%|120%|150%|200%", "100", "Volume of the CD audio tracks (if present).");
+    win_aggiungi_voce("suono-volume", "Effects volume", "0|20|40|60|80|100|120|150|200",
+                      "off|20%|40%|60%|80%|100%|120%|150%|200%", "100", "Volume of the game's sounds. The music has its own.");
     win_aggiungi_voce("niente-pad", "Gamepads and joysticks", "no|si", "used|ignored", "no",
                       "Whether the game sees the connected gamepads and joysticks.");
     win_aggiungi_voce("pad-zona-morta", "Stick dead zone", "0|5|10|15|20|25|30|40",
@@ -176,7 +178,7 @@ void win_voci_di_base(void)
     static const char *const gruppi[][2] = {
         { "formato", "Display" }, { "schermo-intero", "Display" }, { "sincronia", "Display" }, { "fps-max", "Display" }, { "mostra-fps", "Display" },
         { "antialias", "Graphics" }, { "anisotropico", "Graphics" }, { "mipmap", "Graphics" }, { "gamma", "Graphics" }, { "filtro-2d", "Graphics" },
-        { "cd-volume", "Sound" }, { "niente-pad", "Controls" }, { "pad-zona-morta", "Controls" }, { "pad-acceleratore", "Controls" } };
+        { "cd-volume", "Sound" }, { "suono-volume", "Sound" }, { "niente-pad", "Controls" }, { "pad-zona-morta", "Controls" }, { "pad-acceleratore", "Controls" } };
     for (size_t k = 0; k < sizeof gruppi / sizeof gruppi[0]; k++) win_voce_gruppo(gruppi[k][0], gruppi[k][1]);
 }
 

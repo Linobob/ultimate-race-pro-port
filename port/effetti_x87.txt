@@ -1,0 +1,4 @@
+# Per `winfinto.py costruisci --locali --effetti-x87`: di quanto spostano lo stack x87 le funzioni della libreria C
+# del gioco scritte in assembly, che il traduttore non capisce da solo (prendono due numeri e ne rendono uno).
+0x4f3a0a -1     # _CIfmod
+0x4f36b0 -1     # _CIpow

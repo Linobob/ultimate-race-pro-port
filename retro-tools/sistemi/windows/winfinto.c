@@ -41,9 +41,17 @@
 #define STACK        0x0e000000u
 #define STACK_DIM    0x00200000u
 #define ARENA        0x10000000u        /* memoria dinamica del programma */
+#if UINTPTR_MAX == 0xffffffffu
+/* Processo a 32 bit (ARM): tutto sotto 0x40000000, perché sopra stanno il nostro codice (collegato a
+ * 0x70000000), le librerie e la pila; va bene anche se il sistema dà ai programmi solo 2 GB. */
+#define ARENA_DIM    0x20000000u
+#define MAPPE        0x30000000u        /* file mappati in memoria */
+#define MAPPE_FINE   0x40000000u
+#else
 #define ARENA_DIM    0x40000000u
 #define MAPPE        0x60000000u        /* file mappati in memoria */
 #define MAPPE_FINE   0xe0000000u
+#endif
 #endif
 
 #ifndef X86_CPU_ESTERNA
@@ -833,7 +841,8 @@ static void chiama(win_importata *f)
         win_errore("%s %s: non si sa quanti argomenti ha (per una funzione va aggiunta a win32_argomenti.txt,\n"
                    "per un metodo di DirectX a interfacce_directx.py)", f->dll, f->nome);
     ultima_f = f; ultima_da = ritorno;
-    memcpy(ultima_a, a, sizeof ultima_a);
+    /* gli argomenti per i messaggi d'errore: solo quelli che ha (copiarne sempre 32 pesava, a ogni chiamata) */
+    memcpy(ultima_a, a, f->byte >= 0 && (size_t)f->byte < sizeof ultima_a ? (size_t)f->byte : sizeof ultima_a);
     int mostra = !win_opz.zitto && (!win_opz.mostra || f->chiamate <= (unsigned)win_opz.mostra);
     if (mostra) descrivi(riga, sizeof riga, f, a);      /* prima della chiamata: gli argomenti come sono ora */
     unsigned long prima = n_righe;
@@ -877,6 +886,14 @@ void x86_non_tradotta(uint32_t indirizzo)
  * conservare cambiato. Una riga nel registro per ogni caso (funzione, ritorno, registri), con i valori
  * della prima volta; un progetto può scriverne una sua versione. Alcune parti della libreria C del
  * programma lo fanno apposta (pezzi di funzione che il chiamante rimette a posto): vanno lette. */
+/* Solo con --locali: una chiamata a destinazione calcolata ha lasciato lo stack x87 diverso da come il
+ * traduttore aveva dedotto (vedi x86_a_c.py, "stack x87 statico"). */
+void x86_x87_sbilanciato(uint32_t indirizzo)
+{
+    win_errore("stack x87 diverso dal previsto dopo la chiamata a 0x%x (cima %d): la traduzione con --locali ha dedotto male "
+               "se la funzione chiamata rende un numero in virgola mobile", indirizzo, X.ftop);
+}
+
 WIN_DEBOLE(x86_registri_cambiati)
 void x86_registri_cambiati(uint32_t ritorno, uint32_t funzione, uint32_t ebx, uint32_t esi, uint32_t edi, uint32_t ebp)
 {
@@ -962,6 +979,7 @@ static double leggi_formato(const char *v)
  * immagini 3D da mezzo secondo (menu, caricamenti) l'orologio torna a seguire quello del sistema. */
 uint64_t win_pausa_us;
 int win_fps_finti;
+void (*win_orologio_avanza)(uint64_t us);        /* orologio finto: chi deve andare avanti con lui (il suono) */
 static uint64_t orologio_inizio, orologio_prima, orologio_passato, orologio_immagine, orologio_resto;
 
 static uint64_t orologio_del_sistema(void)
@@ -973,6 +991,15 @@ static uint64_t orologio_del_sistema(void)
 
 uint64_t win_orologio_us(void)
 {
+    /* WINFINTO_OROLOGIO=finto (per confrontare due costruzioni dello stesso programma): l'orologio non guarda mai
+     * quello vero; avanza di 20 microsecondi a ogni lettura e, con --fps-finti, di un passo a ogni immagine 3D. */
+    static int finto = -1;
+    if (finto < 0) { const char *e = getenv("WINFINTO_OROLOGIO"); finto = e && !strcmp(e, "finto"); }
+    if (finto) {
+        orologio_passato += 20;
+        if (win_orologio_avanza) win_orologio_avanza(orologio_passato);
+        return 1000000u + orologio_passato - win_pausa_us;
+    }
     uint64_t ora = orologio_del_sistema();
     if (!orologio_inizio) orologio_inizio = orologio_prima = ora;
     int a_passi = win_fps_finti > 0 && orologio_immagine && ora - orologio_immagine < 500000u;
@@ -1149,8 +1176,10 @@ static void uso(const char *nome)
         "  --impostazioni FILE  legge (e con --menu scrive) le impostazioni da FILE: \"chiave = valore\"\n"
         "  --menu            menu delle impostazioni prima di partire (con SDL)\n"
         "  --schermo-intero  parte a schermo intero\n"
+        "  --finestra LxA    misura della finestra (per esempio 640x480), qualunque sia lo schermo del programma\n"
         "  --cd-audio PERCORSO  musica del CD: cartella con un WAV per traccia (02.wav...) o file .cue\n"
         "  --cd-volume N     volume della musica del CD, in percento (100)\n"
+        "  --suono-volume N  volume degli altri suoni del programma, in percento (100)\n"
         "Finestra (con SDL, winfinto_sdl.c):\n"
         "  --mostra-fps      contatore delle immagini al secondo in alto a sinistra (in 3D)\n"
         "  --fps-max N       al massimo N immagini al secondo in 3D\n"
@@ -1172,6 +1201,7 @@ static void uso(const char *nome)
 }
 
 int win_schermo_intero;
+int win_finestra_l, win_finestra_h;
 int win_antialias, win_anisotropico, win_mipmap, win_filtro_2d = WIN_FILTRO_PIXEL;
 double win_gamma = 1.0;
 static int con_menu, senza_menu, prepara;
@@ -1201,6 +1231,13 @@ int win_applica_opzione(const char *o, const char *v, int da_file)
         return 0;
     }
     if (!strcmp(o, "schermo-intero")) { win_schermo_intero = si_no(v); return 0; }
+    if (!strcmp(o, "finestra")) {               /* LxA: la finestra ha questa misura qualunque sia lo schermo del programma */
+        int l = 0, h = 0;
+        if (v && !strcmp(v, "auto")) { win_finestra_l = win_finestra_h = 0; return 0; }
+        if (!v || sscanf(v, "%dx%d", &l, &h) != 2 || l < 160 || h < 120 || l > 8192 || h > 8192) return 2;
+        win_finestra_l = l; win_finestra_h = h;
+        return 0;
+    }
     if (!strcmp(o, "sincronia")) { win_sincronia = si_no(v); return 0; }
     if (!strcmp(o, "mostra-fps")) { win_fps_mostra = si_no(v); return 0; }
     if (!strcmp(o, "niente-pad")) { win_pad_spento = si_no(v); return 0; }
@@ -1234,6 +1271,7 @@ int win_applica_opzione(const char *o, const char *v, int da_file)
         return 0;
     }
     if (!strcmp(o, "cd-volume")) return numero(v, 0, 400, &win_cd_volume);
+    if (!strcmp(o, "suono-volume")) return numero(v, 0, 400, &win_suono_volume);
     if (!strcmp(o, "pad-zona-morta")) return numero(v, 0, 100, &win_pad_zona_morta);
     if (!strcmp(o, "mhz")) { int r = numero(v, 1, 100000, &win_mhz); return r; }
     if (!strcmp(o, "cd-audio")) { if (!v) return 2; win_cd_audio = strdup(v); return 0; }

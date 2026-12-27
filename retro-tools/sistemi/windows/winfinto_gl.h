@@ -17,6 +17,42 @@
 
 int win_gl_carica(void);       /* 0 se tutte le funzioni ci sono (su Linux non fa niente) */
 
+#ifdef WINFINTO_GL1
+/* OpenGL 1.x senza shader (`winfinto.py costruisci --gl1`): per i driver a funzioni fisse, come quello di
+ * Pinedra GPU sul MiSTer. Shader e immagini fuori schermo non ci sono: i loro nomi diventano funzioni
+ * vuote che rispondono "non riuscito", così gli strati SDL prendono da soli la strada senza
+ * (niente antialias nostro, niente filtro "nitido", gamma fatta dalla Glide). */
+static inline GLuint win_gl1_zero(void) { return 0; }
+static inline void win_gl1_esito(GLint *v) { if (v) *v = 0; }
+static inline void win_gl1_testo(GLsizei n, GLsizei *l, char *t) { if (n > 0 && t) t[0] = 0; if (l) *l = 0; }
+#define glCreateShader(tipo) win_gl1_zero()
+#define glCreateProgram() win_gl1_zero()
+#define glShaderSource(s, n, testi, lunghezze) ((void)0)
+#define glCompileShader(s) ((void)0)
+#define glAttachShader(p, s) ((void)0)
+#define glLinkProgram(p) ((void)0)
+#define glUseProgram(p) ((void)(p))
+#define glGetShaderiv(s, cosa, v) win_gl1_esito(v)
+#define glGetProgramiv(p, cosa, v) win_gl1_esito(v)
+#define glGetShaderInfoLog(s, n, l, t) win_gl1_testo(n, l, t)
+#define glGetUniformLocation(p, nome) (-1)
+#define glUniform1i(u, v) ((void)0)
+#define glUniform1f(u, v) ((void)0)
+#define glUniform2f(u, a, b) ((void)0)
+#define glUniform3fv(u, n, v) ((void)0)
+#define glUniform4fv(u, n, v) ((void)0)
+#define glGenFramebuffers(n, v) ((void)0)
+#define glDeleteFramebuffers(n, v) ((void)0)
+#define glBindFramebuffer(dove, f) ((void)0)
+#define glGenRenderbuffers(n, v) ((void)0)
+#define glDeleteRenderbuffers(n, v) ((void)0)
+#define glBindRenderbuffer(dove, r) ((void)0)
+#define glRenderbufferStorageMultisample(dove, n, formato, l, h) ((void)0)
+#define glFramebufferRenderbuffer(dove, attacco, tipo, r) ((void)0)
+#define glCheckFramebufferStatus(dove) 0
+#define glBlitFramebuffer(a, b, c, d, e, f, g, h, i, j) ((void)0)
+#endif
+
 #ifdef _WIN32
 typedef void (APIENTRY *win_pfn_multitexcoord2f)(GLenum, GLfloat, GLfloat);
 #define WIN_GL_FUNZIONI(X) \

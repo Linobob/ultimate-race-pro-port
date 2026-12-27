@@ -630,6 +630,7 @@ WIN_BASE(IDirectInputDevice, GetDeviceState)
  * nessun suono parte mai e GetStatus dice sempre "ha già finito". */
 typedef struct {
     uint32_t byte, dati, suona, ciclo, canali, frequenza, bit, frequenza_ora, primario;
+    uint32_t musica;                     /* 1: segue il volume della musica (win_suono_musica) */
     uint32_t usi;                        /* dove sta il conto di quanti buffer usano questi dati (i duplicati) */
     int32_t volume, pan;                 /* centesimi di decibel: 0 = pieno, -10000 = muto */
     double posizione;                    /* in campioni, con la parte frazionaria */
@@ -637,6 +638,7 @@ typedef struct {
 #define SUONI 512
 static uint32_t suoni[SUONI];
 int win_suono_vero;
+int win_suono_volume = 100;              /* --suono-volume, in percento: i suoni del programma, non la musica */
 WIN_DEBOLE(win_suono_blocca) void win_suono_blocca(void) { }
 WIN_DEBOLE(win_suono_sblocca) void win_suono_sblocca(void) { }
 
@@ -648,6 +650,10 @@ static uint32_t nuovo_suono(void)
     return o;
 }
 static uint32_t campione_byte(const suono *s) { return s->canali * s->bit / 8; }
+
+/* Il buffer (l'oggetto di DirectSound) è musica: vale --cd-volume invece di --suono-volume. Per i programmi che
+ * suonano la musica come un suono qualsiasi; quale sia lo sa solo il progetto. */
+void win_suono_musica(uint32_t oggetto, int si) { if (oggetto) ((suono *)win_dati_oggetto(oggetto))->musica = si != 0; }
 
 void win_mescola_suono(int16_t *uscita, int campioni, int frequenza)
 {
@@ -666,6 +672,7 @@ void win_mescola_suono(int16_t *uscita, int campioni, int frequenza)
             continue;
         }
         double passo = (double)s->frequenza_ora / frequenza, v = pow(10.0, s->volume / 2000.0);
+        v *= (s->musica ? win_cd_volume : win_suono_volume) / 100.0;
         int32_t sin = (int32_t)(256 * v * (s->pan > 0 ? pow(10.0, -s->pan / 2000.0) : 1.0));
         int32_t des = (int32_t)(256 * v * (s->pan < 0 ? pow(10.0, s->pan / 2000.0) : 1.0));
         for (int i = 0; i < campioni; i++) {

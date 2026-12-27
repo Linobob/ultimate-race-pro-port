@@ -24,6 +24,7 @@ if [ ! -x "$STRUMENTO" ]; then
     curl -fsSL -o "$STRUMENTO" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
     chmod +x "$STRUMENTO"
 fi
+sh "$QUI/port/etichetta.sh" linux
 "$PY" "$RT/sistemi/windows/winfinto.py" costruisci \
     "$QUI/gioco/cd/estratto/ULTIM@TE RACE PRO/Ultim@te Race Pro.exe" "$QUI"/port/*.c \
     -o "$QUI/lavoro/pacchetto" --ingressi "$QUI/port/ingressi.txt" --glide --sdl-statica "$SDL/bin/sdl2-config" $SEPARATO "$@"
@@ -43,5 +44,5 @@ convert -background none "$QUI/port/icona.svg" -resize 256x256 "$QUI/lavoro/pacc
 "$PY" "$RT/sistemi/windows/appimage.py" "$QUI/lavoro/pacchetto/avvio" -o "$QUI/lavoro/$NOME-x86_64.AppImage" $ACCANTO \
     --nome ultimate-race-pro --titolo "Ultim@te Race Pro" --icona "$QUI/lavoro/pacchetto/icona.png" \
     --commento "Ultim@te Race Pro (1998) for modern systems; needs the original CD" --appimagetool "$STRUMENTO" \
-    --aggiungi "$QUI/lavoro/pacchetto/recomplauncher.json" --aggiungi "$QUI/pubblico/README.txt" --aggiungi "$QUI/pubblico/THIRD-PARTY.txt" \
+    --aggiungi "$QUI/lavoro/pacchetto/recomplauncher.json" --aggiungi "$QUI/pubblico/README.txt" --aggiungi "$QUI/pubblico/THIRD-PARTY.txt" --aggiungi "$QUI/lavoro/costruzioni/linux/BUILD.txt" \
     --tar "$QUI/lavoro/$NOME-Linux-x64.tar.gz"

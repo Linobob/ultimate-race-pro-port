@@ -300,6 +300,10 @@ static int corri(void)
     M32(pista + 0x4c) = (uint32_t)numero;
     M32(giri + 0x4c) = (uint32_t)n_giri;
     if (livello) M32(livello + 0x4c) = (uint32_t)CC.difficolta;          /* la difficoltà è della coppa */
+    /* nelle coppe niente eliminazione a tempo ai controlli ("Time Over"): la gara si corre fino al traguardo.
+     * URP_CAMPIONATO_CONTROLLI=1 la lascia, per le prove che finiscono la gara stando fermi. */
+    uint32_t controlli = variabile("IS_CHECK_POINT"), controlli_prima = controlli ? M32(controlli + 0x4c) : 0;
+    if (controlli && !getenv("URP_CAMPIONATO_CONTROLLI")) M32(controlli + 0x4c) = 0;
     memset(&foto, 0, sizeof foto);
     svuota_arrivi();
     in_gara = 1;
@@ -309,6 +313,8 @@ static int corri(void)
     if (pista) { M32(pista + 0x4c) = pista_prima; M32(pista + 0x54) = massimo_prima; }
     if (giri) M32(giri + 0x4c) = giri_prima;
     if (livello) M32(livello + 0x4c) = livello_prima;                    /* quella della gara singola resta com'era */
+    controlli = variabile("IS_CHECK_POINT");
+    if (controlli) M32(controlli + 0x4c) = controlli_prima;              /* la scelta di Play Vs CPU resta com'era */
 
     /* l'ordine d'arrivo: prima chi ha finito, per tempo (tabella degli arrivi)... */
     int ordine[AUTO], messo[AUTO] = { 0 };

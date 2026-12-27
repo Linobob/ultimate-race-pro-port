@@ -71,6 +71,22 @@ static void mescola(void *dati, Uint8 *uscita, int byte)
     (void)dati;
     win_mescola_suono((int16_t *)uscita, byte / 4, 44100);
 }
+/* I millisecondi per le cadenze interne (eventi, schermo 2D): con l'orologio finto quelli del programma, così
+ * due esecuzioni fanno le stesse cose negli stessi momenti. */
+static Uint32 tic(void) { return win_orologio_avanza ? (Uint32)(win_orologio_us() / 1000) : SDL_GetTicks(); }
+
+/* Con l'orologio finto: il suono mescolato (e buttato) per il tempo passato sull'orologio del programma. */
+static void suono_con_l_orologio(uint64_t us)
+{
+    static uint64_t fatti;                          /* campioni già mescolati */
+    static int dentro;
+    static int16_t buttati[2 * 1024];
+    uint64_t dovuti = us * 441 / 10000;
+    if (dentro) return;
+    dentro = 1;
+    while (dovuti - fatti >= 1024) { win_mescola_suono(buttati, 1024, 44100); fatti += 1024; }
+    dentro = 0;
+}
 void win_suono_blocca(void)  { if (audio) SDL_LockAudioDevice(audio); }
 void win_suono_sblocca(void) { if (audio) SDL_UnlockAudioDevice(audio); }
 
@@ -525,11 +541,19 @@ void win_strato_inizio(void)
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) == 0) video_pronto = 1;
     else win_log("SDL: niente schermo (%s): si prosegue senza finestra", SDL_GetError());
     prepara_pad();
-    if (SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) {
+    const char *orologio = getenv("WINFINTO_OROLOGIO");
+    if (orologio && !strcmp(orologio, "finto")) {
+        /* orologio finto (winfinto.c): niente scheda audio; il suono avanza con l'orologio del programma, così
+         * anche chi aspetta la fine di un suono fa le stesse cose a ogni esecuzione */
+        win_suono_vero = 1;
+        win_orologio_avanza = suono_con_l_orologio;
+        win_log("SDL: orologio finto, il suono segue l'orologio del programma e non si sente");
+    } else if (SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) {
         SDL_AudioSpec chiesto = { .freq = 44100, .format = AUDIO_S16SYS, .channels = 2, .samples = 1024, .callback = mescola };
         audio = SDL_OpenAudioDevice(NULL, 0, &chiesto, NULL, 0);
     }
     if (audio) { win_suono_vero = 1; SDL_PauseAudioDevice(audio, 0); }
+    else if (win_orologio_avanza) ;
     else win_log("SDL: niente suono (%s)", SDL_GetError());
     atexit(SDL_Quit);
 }
@@ -556,6 +580,7 @@ double win_formato_effettivo(void)
 static void dimensioni(int *l, int *h)
 {
     double f = win_formato_effettivo();
+    if (win_finestra_l > 0 && win_finestra_h > 0) { *l = win_finestra_l; *h = win_finestra_h; return; }   /* --finestra */
     if (f > 0) *l = (int)(*h * f + 0.5);
 }
 
@@ -575,6 +600,9 @@ static int aa_l, aa_h, aa_campioni, aa_attivo;
 static void antialias_prepara(void)
 {
     int fl, fh, campioni = win_antialias > 1 ? win_antialias : 0;
+#ifdef WINFINTO_GL1
+    campioni = 0;                                 /* senza immagini fuori schermo: l'antialias, se c'è, è del driver */
+#endif
     SDL_GL_GetDrawableSize(finestra, &fl, &fh);
     if (campioni) {
         GLint massimo = 0;
@@ -804,6 +832,9 @@ static const char *fs_gamma =
 static void gamma_applica(void)
 {
     if (win_gamma > 0.995 && win_gamma < 1.005) return;
+#ifdef WINFINTO_GL1
+    return;                                       /* senza shader la gamma la fa lo strato 3D, sui colori */
+#endif
     if (!gamma_provato) {
         GLuint v = glCreateShader(GL_VERTEX_SHADER), f = glCreateShader(GL_FRAGMENT_SHADER), p = glCreateProgram();
         GLint ok = 0;
@@ -995,7 +1026,7 @@ static void mostra_ora(void)
 {
     if (!video_pronto || !attesa.c_e || in_3d) return;
     attesa.c_e = 0;
-    ultima_mostra = SDL_GetTicks();
+    ultima_mostra = tic();
     if (attesa.bit != 16) {
         static int detto;
         if (!detto++) win_log("SDL: schermo a %d bit non ancora mostrato (solo 16)", attesa.bit);
@@ -1035,7 +1066,9 @@ static void mostra_ora(void)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, f);
         imm_filtro = win_filtro_2d;
     }
+#ifndef WINFINTO_GL1
     if (win_filtro_2d == WIN_FILTRO_NITIDO && !programma_nitido) programma_nitido = compila_nitido();
+#endif
     if (win_filtro_2d == WIN_FILTRO_NITIDO && programma_nitido) {
         glUseProgram(programma_nitido);
         glUniform2f(u_nitido_dim, (float)imm_l, (float)imm_h);
@@ -1061,7 +1094,7 @@ void win_schermo_mostra(uint32_t pixel, int larghezza, int altezza, int passo, i
     attesa.pixel = pixel; attesa.l = larghezza; attesa.h = altezza; attesa.passo = passo; attesa.bit = bit; attesa.c_e = 1;
     /* al massimo un centinaio di immagini al secondo: chi disegna a pezzi chiama molto più spesso.
      * L'ultima non va persa: la mostra win_eventi() appena passato il tempo. */
-    if (SDL_GetTicks() - ultima_mostra >= 10) mostra_ora();
+    if (tic() - ultima_mostra >= 10) mostra_ora();
     win_eventi();
 }
 
@@ -1278,7 +1311,7 @@ void win_eventi(void)
     SDL_Event e;
     Uint32 ora;
     if (!video_pronto) return;
-    ora = SDL_GetTicks();
+    ora = tic();
     if (ora == ultimi_eventi) return;                    /* al massimo una volta al millisecondo */
     ultimi_eventi = ora;
     if (pad_pronti) muovi_pad_finto();               /* il pad finto va avanti anche se il programma non legge il pad */
@@ -1394,6 +1427,14 @@ void win_strato_applica(void)
             SDL_SetWindowSize(finestra, l, h);
         }
         forma_applicata = forma;
+        static int fin_l = -1, fin_h = -1;      /* --finestra cambiata dal menu: la finestra prende la misura nuova */
+        if (fin_l < 0) { fin_l = win_finestra_l; fin_h = win_finestra_h; }
+        if (fin_l != win_finestra_l || fin_h != win_finestra_h) {
+            int l = gioco_l, h = gioco_h;
+            fin_l = win_finestra_l; fin_h = win_finestra_h;
+            dimensioni(&l, &h);
+            if (!win_schermo_intero) SDL_SetWindowSize(finestra, l, h);
+        }
     }
     if (win_pad_spento) {
         for (int k = 0; k < WIN_PAD_MAX; k++) if (pad_aperti[k].j) chiudi_pad(pad_aperti[k].id);

@@ -256,6 +256,7 @@ extern int win_n_voci;
 extern const char *win_menu_titolo;           /* titolo del menu (se NULL: il nome del programma) */
 extern const char *win_menu_pausa;            /* la riga del menu aperto durante il gioco (Tab): il progetto può cambiarla, per
                                                  esempio se tutte le sue voci valgono subito */
+extern int win_finestra_l, win_finestra_h;    /* --finestra LxA: misura fissa della finestra (0 = quella dello schermo del programma) */
 extern int win_schermo_intero;                /* --schermo-intero: la finestra parte a schermo intero */
 const char *win_impostazione(const char *chiave);              /* valore, o NULL */
 int  win_impostazione_si(const char *chiave);                  /* 1 se vale "si" */
@@ -382,6 +383,8 @@ void win_strato_inizio(void);                 /* facoltativa, di chi dà schermo
 /* --- suono (winfinto_directx.c) ------------------------------------------------------------- */
 extern int win_suono_vero;                    /* 1 se qualcuno chiama win_mescola_suono() */
 void win_mescola_suono(int16_t *uscita, int campioni, int frequenza);    /* stereo, 16 bit */
+extern int win_suono_volume;                  /* in percento (100): i suoni del programma, non la musica */
+void win_suono_musica(uint32_t oggetto, int si);   /* quel buffer di DirectSound segue win_cd_volume */
 void win_suono_blocca(void);                  /* attorno alle modifiche fatte mentre l'altro thread mescola */
 void win_suono_sblocca(void);
 
@@ -425,6 +428,7 @@ extern double win_prepara_fino;   /* --prepara: le righe "progress" dell'importa
 void win_prenota(void);
 /* --- tempo e menu durante il gioco ---------------------------------------------------------- */
 extern uint64_t win_pausa_us;                 /* tempo passato nel menu durante il gioco */
+extern void (*win_orologio_avanza)(uint64_t us);   /* con WINFINTO_OROLOGIO=finto: chiamata a ogni passo dell'orologio */
 uint64_t win_orologio_us(void);               /* l'orologio del programma (fermo durante il menu) */
 extern int win_fps_finti;                     /* --fps-finti: in 3D l'orologio avanza di 1/N s a immagine (0 = no) */
 void win_immagine_3d(void);                   /* un'immagine 3D è finita: con --fps-finti l'orologio fa un passo */

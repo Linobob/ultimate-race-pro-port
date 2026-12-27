@@ -303,7 +303,7 @@ OPZIONI_WEB = ['-sJSPI', '-sALLOW_MEMORY_GROWTH=1', '-sINITIAL_MEMORY=640MB', '-
 
 def costruisci(exe, cartella, sorgenti=(), ingressi=None, puntatori=True, ottimizza='-O1', escludi=(), dice=print,
                librerie=(), sdl=False, glide=False, sdl_statica=None, windows=False, risorse=None, web=False, opzioni_web=None,
-               registri=False, memoria_spostata=False, libreria=False):
+               registri=False, memoria_spostata=False, libreria=False, locali=False, effetti=None, gl1=False):
     """Traduce, genera, compila e collega. Restituisce il percorso dell'eseguibile `avvio`
     (`avvio.exe` con windows=True: compilato con mingw-w64 per Windows a 64 bit; `avvio.js` con
     web=True: compilato con Emscripten per il browser, con accanto avvio.wasm).
@@ -333,6 +333,12 @@ def costruisci(exe, cartella, sorgenti=(), ingressi=None, puntatori=True, ottimi
         comuni = ['gcc', ottimizza] + OPZIONI_GCC + ['-I', x86, '-I', QUI]
     if memoria_spostata:
         comuni.append('-DX86_MEM_SPOSTATA')
+    if gl1:
+        if web or windows:
+            raise ErroreWinfinto('--gl1 non va con --web né con --windows')
+        comuni.append('-DWINFINTO_GL1')
+    if locali and (libreria or registri):
+        raise ErroreWinfinto('--locali non va con --codice-separato né con --controlla-registri')
     if libreria:
         if web or registri:
             raise ErroreWinfinto('il modo libreria non va con --web né con --controlla-registri')
@@ -361,7 +367,7 @@ def costruisci(exe, cartella, sorgenti=(), ingressi=None, puntatori=True, ottimi
     with open(exe, 'rb') as f, open(x86_a_c.__file__, 'rb') as g, open(os.path.join(x86, 'x86rt.h'), 'rb') as h:
         impronta = _impronta(f.read(), g.read(), h.read(), altri, puntatori, ottimizza, escludi, sorted(riscritte),
                              'web' if web else 'windows' if windows else 'linux', 'registri' if registri else '',
-                             'spostata' if memoria_spostata else '')
+                             'spostata' if memoria_spostata else '', *(['locali', open(effetti).read() if effetti else ''] if locali else []))
     c_tradotto, o_tradotto = os.path.join(cartella, 'tradotto.c'), os.path.join(cartella, 'tradotto.o')
     segno = os.path.join(cartella, 'tradotto.impronta')
     fatta = os.path.exists(o_tradotto) and os.path.exists(segno) and open(segno).read() == impronta
@@ -369,13 +375,17 @@ def costruisci(exe, cartella, sorgenti=(), ingressi=None, puntatori=True, ottimi
         pass
     elif not fatta:
         tr = x86_a_c.Traduttore(pe, escludi)
+        tr.locali = locali
+        tr.non_in_linea = set(riscritte)
+        if effetti:
+            tr.effetti_noti = x86_a_c.leggi_effetti(effetti)
         partenze = [pe.base + pe.ingresso_rva] + sorted(tr.bersagli_di_chiamata()) + altri
         if puntatori:
             partenze += tr.puntatori_al_codice()
         fatte, fallite = tr.traduci_tutte(partenze, chiusura=True)
         with open(c_tradotto, 'w') as f:
             f.write(x86_a_c.scrivi_c(fatte, os.path.basename(exe), segnaposto=True, sostituibili=riscritte,
-                                     registri=registri))
+                                     registri=registri, locali=locali))
         mancanti = set()
         for fz, _ in fatte.values():
             mancanti |= fz.chiamate
@@ -626,7 +636,16 @@ def main():
     c.add_argument('--risorse', metavar='FILE.rc', help='con --windows: risorse da mettere nell\'eseguibile (icona...)')
     c.add_argument('--glide', action='store_true',
                    help='Glide 2 (schede 3dfx) su OpenGL; comprende --sdl (serve anche libgl-dev)')
+    c.add_argument('--gl1', action='store_true',
+                   help='strati grafici per OpenGL 1.x senza shader (driver a funzioni fisse, come Pinedra GPU sul MiSTer): '
+                        'vedi "OpenGL 1.x senza shader" nel README')
     c.add_argument('--senza-puntatori', action='store_true', help='non cercare le funzioni raggiunte solo tramite puntatore')
+    c.add_argument('--locali', action='store_true',
+                   help='registri e stack x87 in variabili locali delle funzioni tradotte: codice più veloce, '
+                        'soprattutto su ARM e nel browser (vedi cpu/x86, "Registri locali")')
+    c.add_argument('--effetti-x87', metavar='FILE',
+                   help='con --locali: di quanto spostano lo stack x87 le funzioni che il traduttore non capisce da solo '
+                        '(righe "0x4f3a0a -1"); se una manca, il programma si ferma e dice quale chiamata guardare')
     c.add_argument('--controlla-registri', action='store_true',
                    help='per la diagnosi: scrive nel registro le funzioni del programma che tornano con EBX, ESI, '
                         'EDI o EBP cambiati (righe "REGISTRI:"); il programma va un po\' più lento')
@@ -698,7 +717,8 @@ def main():
                    librerie=args.libreria, sdl=args.sdl or bool(args.sdl_statica), glide=args.glide,
                    sdl_statica=args.sdl_statica, windows=args.windows, risorse=args.risorse, web=args.web,
                    opzioni_web=args.opzione_web, registri=args.controlla_registri,
-                   memoria_spostata=args.memoria_spostata, libreria=args.codice_separato)
+                   memoria_spostata=args.memoria_spostata, libreria=args.codice_separato, locali=args.locali, effetti=args.effetti_x87,
+                   gl1=args.gl1)
         return 0
     except ErroreCopia as e:
         print('Errore: %s' % e, file=sys.stderr)

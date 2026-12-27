@@ -6,6 +6,7 @@
 set -e
 QUI=$(cd "$(dirname "$0")/.." && pwd)
 PY=${PYTHON:-python3}
+export URP_RELEASE=1      # port/etichetta.sh: versione senza "-dev"
 V=$(cat "$QUI/pubblico/VERSIONE")
 R=$QUI/lavoro/release
 if [ "$1" != --gia-costruiti ]; then

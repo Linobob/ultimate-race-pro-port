@@ -40,6 +40,9 @@ With [RecompLauncher](https://recomplauncher.com) you only pick your copy of the
 - New menus for keyboard, mouse and gamepad (the original ones are still there, in Settings)
 - Championship with four cups, track progress
 - Graphics options and the best line on the road can be changed during a race too
+- Opponents that no longer get stuck at road dividers and toll gates (the 1998 driving is still there, in Settings, Game)
+- Separate volumes for music and effects
+- Smoother steering with a gamepad stick: "Steering response" and "Steering speed" in Settings, Controls
 - Keyboard, gamepad and steering wheel together, with every control remappable (wheels: calibrate them in Settings, Controls, Customize Controls, Wheel; no force feedback)
 
 ## Controls
@@ -53,6 +56,8 @@ With [RecompLauncher](https://recomplauncher.com) you only pick your copy of the
 | View | Enter | Y |
 | Radar, headlights | R, L | RB, LB |
 | Pause | P | Start |
+
+On a gamepad, A or Start skips the films; when a race is over, A goes on, X restarts the race and Y saves the replay.
 
 **Tab** opens the settings at any time, **Alt+Enter** switches to full screen. Change the controls in Settings, Controls, Customize Controls.
 

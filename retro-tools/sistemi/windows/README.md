@@ -130,7 +130,7 @@ seconds.
 |---|---|
 | `elenco GAME.EXE [--sorgenti mine.c ...]` (list) | the imported functions, with the number of arguments and the file that implements them (`-` if none) |
 | `genera GAME.EXE -o importate.c [--libreria NAME]` (generate) | only the C file of the imports |
-| `costruisci GAME.EXE -o FOLDER [file.c ...]` (build) | everything, up to the executable `avvio`. `--sdl` for real screen and sound, `--glide` for 3dfx on OpenGL, `--senza-puntatori` (without pointers), `--ottimizza=-O2` (optimize), `--controlla-registri` for diagnosis (see below). `--sdl-statica SDL2_CONFIG` links a static SDL2 inside; `--windows` builds `avvio.exe` for 64-bit Windows (with `--risorse FILE.rc` for the icon). See "Distributing the program" |
+| `costruisci GAME.EXE -o FOLDER [file.c ...]` (build) | everything, up to the executable `avvio`. `--sdl` for real screen and sound, `--glide` for 3dfx on OpenGL, `--senza-puntatori` (without pointers), `--ottimizza=-O2` (optimize), `--controlla-registri` for diagnosis (see below). `--gl1` for OpenGL 1.x without shaders (see "OpenGL 1.x without shaders"). `--sdl-statica SDL2_CONFIG` links a static SDL2 inside; `--locali` (local registers; with `--effetti-x87 FILE`) translates with registers and x87 stack in local variables, 2 to 3 times faster: see "Local registers" in `cpu/x86` (not with `--controlla-registri` or `--codice-separato`); `--windows` builds `avvio.exe` for 64-bit Windows (with `--risorse FILE.rc` for the icon). See "Distributing the program" |
 | `tabella DEF_FOLDER` (table) | rebuilds `win32_argomenti.txt` from the `.def` files of mingw-w64 (`mingw-w64-crt/lib32`) |
 
 Options of `avvio`:
@@ -144,6 +144,7 @@ Options of `avvio`:
 | `--registro FILE` (log) | writes the log of calls to a file instead of the screen |
 | `--mostra N` (show) | each function appears in the log at most N times (20; 0 = always): without it, a `GetTickCount` called a million times would fill the log |
 | `--limite N`, `--secondi S` (limit, seconds) | stops after N calls to Windows or after S seconds |
+| `--finestra WxH` (window) | fixed window size (for example `640x480`), whatever the program's screen is: the picture adapts. `auto` goes back to the program's size. Also as the `finestra` setting |
 | `--fps-finti N` (fake fps) | for testing: in 3D the program's clock moves forward by 1/N of a second at every frame (see "Frames per second") |
 | `--mhz N` | processor speed that the program sees with `rdtsc` (300, a Pentium II of 1998). Some games measure it at startup to estimate performance or choose the level of detail |
 | `--zitto` (quiet) | only the final summary |
@@ -286,6 +287,42 @@ Not there yet: two texture units at once (the first one is used), palettes, the 
 `--mipmap` OpenGL makes the others), reading back the screen. Glide functions that aren't written stay fake and appear in the log. With
 `--fotogrammi` one 3D frame per second is saved.
 
+### OpenGL 1.x without shaders (`--gl1`)
+
+With `costruisci --glide --gl1` the graphics layers use fixed-function OpenGL 1.x only: no shaders, no offscreen
+images. It is for drivers that have nothing else, like the one of [Pinedra GPU](https://github.com/catallo/pinedra-gpu)
+on the MiSTer (a 3D card in the FPGA, with the program on the board's ARM). It compiles with `-DWINFINTO_GL1`; the part
+of Glide that changes is in `winfinto_glide_gl1.h`. Not with `--web` or `--windows`.
+
+What changes from the shader version:
+
+- **Colour combine.** The Voodoo's formulas become a texture environment (`GL_MODULATE`, `GL_REPLACE` or
+  `GL_COMBINE`); the terms without a texture are computed per vertex. "Local", "constant" and "factor x other" are
+  covered, that is texture x colour and the like. The rest is approximated by texture x colour, and the log says so
+  ("non previsto senza shader"). No chroma key, no inverted `grTexCombine`.
+- **Table fog.** It goes as a per-vertex fog coordinate (OpenGL 1.4), interpolated on the table.
+- **Gamma (`--gamma`).** There is no final pass: it is applied to textures when they are loaded and to the colours of
+  vertices, fog and background. For texture x colour the result is the same, in blending it is approximate.
+- **One texture at a time, so polygons are reordered.** Every texture change is a draw, and games of the time sent
+  polygons one by one in scene order: thousands of draws a frame. Here triangles are kept aside: opaque ones with
+  depth in a "bucket" per texture (their order doesn't matter), the others in a row. At the end of the frame the
+  buckets go out first, then the row. On Ultim@te Race Pro draws go from 1,000 to 200 a frame. Polygons without a
+  depth test (sky, dashboard) are a border. `WINFINTO_GL1_ORDINE=0` keeps the program's order, for comparison.
+- **No** antialiasing of ours (if any, it is the driver's), no "sharp" filter for 2D, no mipmaps.
+
+With the extension `GL_PND_window_vertices` (Pinedra) vertices go as Glide gives them: x and y in pixels, depth and
+1/w, no matrices. There fog is computed from the distance, which is Glide's w: if the program's table is an
+exponential (`guFogGenerateExp`), `GL_EXP` with that density is used and draws stay on the driver's fast path. The
+log says which of the two. `WINFINTO_GL1_FINESTRA=0` does without the extension.
+
+**Knowing what a program uses.** With `WINFINTO_GLIDE_STATI=1` (also without `--gl1`) the log lists every state
+combination the program draws with, one line the first time ("Glide stato N: colore fn 3 fat 1..."). So you see at
+once whether a game stays within the covered cases.
+
+Tested on a PC with Mesa (same picture as the shader version) and, without a MiSTer, with the sources of Pinedra's
+driver and its emulated device: zero unsupported calls, and the captured frames (movie, menu, loading, race) drawn
+by Pinedra's model are right. The Ultim@te Race Pro project has the script to do it again.
+
 ### Real screen and sound
 
 With `costruisci --sdl` (needs SDL2 and OpenGL: `sudo apt install libsdl2-dev libgl-dev`) the program runs in a window. The layers meet
@@ -297,7 +334,7 @@ starts, `win_schermo_mostra()` whenever there is an image to show, `win_eventi()
 ### Settings and the start menu
 
 `--impostazioni FILE` reads the settings from a text file, one `key = value` per line. Keys that are also options (`formato`,
-`schermo-intero`, `sincronia`, `fps-max`, `mostra-fps`, `cd-volume`, `cd-audio`, `niente-pad`, `pad-zona-morta`, `pad-acceleratore`,
+`schermo-intero`, `sincronia`, `fps-max`, `mostra-fps`, `cd-volume`, `suono-volume`, `cd-audio`, `niente-pad`, `pad-zona-morta`, `pad-acceleratore`,
 `mhz`) work like the option. The others belong to the project, which reads them with `win_impostazione("key")`. The command line wins,
 then the file, then the default value.
 
@@ -447,6 +484,13 @@ The game on the screen runs slower or faster than real time (at 400 fake fps on 
 result from memory or from the game's own timer, not by eye. After half a second without 3D images (menus, loading) the clock goes back to
 the system's, so menus stay usable. A project that shows its images by itself calls `win_immagine_3d()` at every finished frame.
 
+**Two identical runs, bit for bit.** With `WINFINTO_OROLOGIO=finto` in the environment the system clock no longer gets in anywhere: the
+program's clock starts from a fixed value and moves forward 20 microseconds at every read (plus 1/N of a second per frame with
+`--fps-finti N`), the date is fixed, sound opens no device and follows that clock, and the internal waits (events, 2D frames) are counted
+on it. Two runs with the same inputs then do exactly the same things: a fingerprint of memory can be compared between two translations of
+the same program (for example with and without `--locali`) or between two processors. `win_orologio_avanza`, if the project sets it, is
+called at every step. It is useless on screen: it is for tests without a window.
+
 ### Gamepads and joysticks
 
 With `--sdl`, the gamepads and joysticks that are connected (up to 4) become Windows joysticks, both for the WINMM functions (`joyGetPosEx`)
@@ -537,6 +581,8 @@ avvio --cd-audio ~/games/game/disc.cue ... PROGRAM.EXE   # BIN/CUE image
   those of the disc.
 - Convert other formats (FLAC, OGG, MP3) first: `ffmpeg -i 02.flac 02.wav`.
 - `--cd-volume N`: volume in percent (100).
+- `--suono-volume N`: volume of the program's other sounds (DirectSound), in percent (100). If the program also plays
+  music through DirectSound, the project marks that buffer with `win_suono_musica(object, 1)`: it follows `--cd-volume`.
 
 Commands: `open` (also `open x type cdaudio alias y`), `close`, `set` (`time format milliseconds`, `tmsf`, `msf`; `audio all off/on`),
 `status` (`number of tracks`, `length`, `position`, `mode`, `media present`, `ready`, `current track`, `type track`, `time format`,
@@ -762,6 +808,8 @@ Browsers: JSPI is needed, so Chrome and Edge from 137 (on Android too), Samsung 
 
 ### Limits
 
+- 32-bit ARM (Linux): tried under emulation with zig and a static SDL2. Link the program at a fixed high address
+  (`-no-pie -Wl,--image-base=0x70000000`), because the memory of the original program sits below 0x40000000. `costruisci` does not do this by itself.
 - Linux x86-64, 64-bit Windows and the browser (WebAssembly with JSPI). On Linux the program has to be compiled as position-independent (`-fPIE -pie`;
   `costruisci` does it), because the game's image takes its original addresses.
 - In the browser: no function stack in error messages, no import page (the page provides the files), no real CD; the x87 works in double.

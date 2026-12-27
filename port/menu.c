@@ -1060,6 +1060,7 @@ int urp_partita(void);                          /* campionato.c: 1 gara, 2 repla
 static const uint32_t CARICATE[3] = { 0x537cd8u, 0x58e2c0u, 0x58e2c4u };
 static uint32_t caricate_prima[3];
 static int in_pista;                            /* 1 da caricamento finito a gara finita */
+void f_4aef40(void);
 static void console_del_gioco(uint32_t testo)
 {
     x86_cpu prima = X;
@@ -1146,8 +1147,10 @@ static void giro(void)
 
 /* Chiamata da 0x434b20 (campionato.c) a ogni giro dei menu del gioco, quando sono pronti e non siamo già
  * dentro una nostra schermata o una gara lanciata da noi. Rende 1 se ha mostrato i nostri menu. */
+int (*urp_prova_giro)(void);        /* solo per le prove (port/mister/prova.c): al posto dei menu */
 int urp_menu_giro(void)
 {
+    if (urp_prova_giro) return urp_prova_giro();
     if (nostri <= 0) return 0;
     if (M32(M32(MENU) + 0x164)) {               /* è aperta una pagina del gioco (auto, comandi, record...) */
         /* dopo una gara col fantasma il gioco torna alla sua pagina della pista (pagina attuale a +8, nome a +0xc):

@@ -137,7 +137,7 @@ traduttore: aggiungere una funzione di Windows costa pochi secondi.
 |---|---|
 | `elenco GIOCO.EXE [--sorgenti mio.c ...]` | le funzioni importate, con il numero di argomenti e il file che le realizza (`-` se nessuno) |
 | `genera GIOCO.EXE -o importate.c [--libreria NOME]` | solo il file C delle importate |
-| `costruisci GIOCO.EXE -o CARTELLA [file.c ...]` | tutto, fino all'eseguibile `avvio`; `--sdl` per schermo e suono veri, `--glide` per la 3dfx su OpenGL, `--senza-puntatori`, `--ottimizza=-O2`; `--controlla-registri` per la diagnosi (vedi sotto); `--sdl-statica SDL2_CONFIG` collega dentro una SDL2 statica; `--windows` compila `avvio.exe` per Windows a 64 bit (con `--risorse FILE.rc` per l'icona). Vedi "Distribuire il programma" |
+| `costruisci GIOCO.EXE -o CARTELLA [file.c ...]` | tutto, fino all'eseguibile `avvio`; `--sdl` per schermo e suono veri, `--glide` per la 3dfx su OpenGL, `--senza-puntatori`, `--ottimizza=-O2`; `--controlla-registri` per la diagnosi (vedi sotto); `--gl1` per OpenGL 1.x senza shader (vedi "OpenGL 1.x senza shader"); `--locali` (con `--effetti-x87 FILE`) traduce con registri e stack x87 in variabili locali, da 2 a 3 volte più veloce: vedi "Registri locali" in `cpu/x86` (non va con `--controlla-registri` né con `--codice-separato`); `--sdl-statica SDL2_CONFIG` collega dentro una SDL2 statica; `--windows` compila `avvio.exe` per Windows a 64 bit (con `--risorse FILE.rc` per l'icona). Vedi "Distribuire il programma" |
 | `tabella CARTELLA_DEI_DEF` | rifà `win32_argomenti.txt` dai file `.def` di mingw-w64 (`mingw-w64-crt/lib32`) |
 
 Opzioni di `avvio`:
@@ -151,6 +151,7 @@ Opzioni di `avvio`:
 | `--registro FILE` | registro delle chiamate in un file invece che sullo schermo |
 | `--mostra N` | ogni funzione compare nel registro al massimo N volte (20; 0 = sempre): senza, un `GetTickCount` chiamato un milione di volte lo riempie |
 | `--limite N`, `--secondi S` | si ferma dopo N chiamate a Windows o dopo S secondi |
+| `--finestra LxA` | misura fissa della finestra (per esempio `640x480`), qualunque sia lo schermo del programma: l'immagine si adatta. `auto` torna alla misura del programma. Anche come voce `finestra` delle impostazioni |
 | `--fps-finti N` | per le prove: in 3D l'orologio del programma avanza di 1/N di secondo a ogni immagine (vedi "Immagini al secondo") |
 | `--mhz N` | velocità del processore che il programma vede con `rdtsc` (300, un Pentium II del 1998). Alcuni giochi la misurano all'avvio per stimare le prestazioni o scegliere il dettaglio |
 | `--zitto` | solo il riepilogo finale |
@@ -307,6 +308,45 @@ Non ci sono ancora: due unità texture insieme (si usa la prima), palette, livel
 gioco (si usa il più grande; con `--mipmap` gli altri li fa OpenGL), lettura dello schermo. Le funzioni di Glide non scritte restano
 finte e compaiono nel registro. Con `--fotogrammi` si salva un'immagine 3D al secondo.
 
+### OpenGL 1.x senza shader (`--gl1`)
+
+Con `costruisci --glide --gl1` gli strati grafici usano solo OpenGL 1.x a funzioni fisse: niente shader,
+niente immagini fuori schermo. Serve per i driver che hanno solo quello, come quello di
+[Pinedra GPU](https://github.com/catallo/pinedra-gpu) sul MiSTer (una scheda 3D nell'FPGA, con il programma
+sull'ARM della scheda). Si compila con `-DWINFINTO_GL1`; la parte della Glide che cambia sta in
+`winfinto_glide_gl1.h`. Non va con `--web` né con `--windows`.
+
+Che cosa cambia rispetto alla versione con lo shader:
+
+- **Combinazione dei colori.** Le formule della Voodoo diventano un ambiente di texture (`GL_MODULATE`,
+  `GL_REPLACE` o `GL_COMBINE`); i termini senza texture si calcolano per vertice. Sono coperti "locale",
+  "costante" e "fattore x altro", cioè texture x colore e simili. Il resto si approssima con texture x colore, e
+  il registro lo dice ("non previsto senza shader"). Niente chiave di colore, niente `grTexCombine` invertito.
+- **Nebbia a tabella.** Passa come coordinata di nebbia per vertice (OpenGL 1.4), interpolata sulla tabella.
+- **Gamma (`--gamma`).** Non c'è il passaggio finale: si applica alle texture quando si caricano e ai colori di
+  vertici, nebbia e sfondo. Per texture x colore il risultato è lo stesso, nelle fusioni è approssimato.
+- **Una texture alla volta, quindi i poligoni si riordinano.** Ogni cambio di texture è un disegno, e i giochi
+  del tempo mandavano i poligoni uno per uno nell'ordine della scena: migliaia di disegni per immagine. Qui i
+  triangoli si tengono da parte: quelli opachi con la profondità in un "secchio" per texture (fra loro l'ordine
+  non conta), gli altri in fila. A fine immagine escono prima i secchi, poi la fila. Su Ultim@te Race Pro i
+  disegni scendono da 1.000 a 200 per immagine. I poligoni senza prova di profondità (cielo, cruscotto) fanno
+  da confine. `WINFINTO_GL1_ORDINE=0` lascia l'ordine del programma, per confronto.
+- **Niente** antialias nostro (se c'è, è del driver), niente filtro "nitido" per il 2D, niente mipmap.
+
+Con l'estensione `GL_PND_window_vertices` (Pinedra) i vertici passano come li dà la Glide: x e y in pixel,
+profondità e 1/w, senza matrici. Lì la nebbia si calcola dalla distanza, che è il w della Glide: se la tabella
+del programma è un'esponenziale (`guFogGenerateExp`) si usa `GL_EXP` con quella densità, e i disegni restano
+sulla strada veloce del driver. Il registro dice quale delle due ("tabella della nebbia esponenziale...").
+`WINFINTO_GL1_FINESTRA=0` fa senza l'estensione.
+
+**Sapere che cosa usa un programma.** Con `WINFINTO_GLIDE_STATI=1` (anche senza `--gl1`) il registro elenca ogni
+combinazione di stato con cui il programma disegna, una riga la prima volta ("Glide stato N: colore fn 3 fat 1...").
+Così si vede subito se un gioco sta dentro i casi coperti.
+
+Provato su PC con Mesa (stessa immagine della versione con lo shader) e, senza MiSTer, con i sorgenti del driver
+di Pinedra e la sua scheda finta: zero chiamate non previste, e le immagini catturate (filmato, menu, caricamento,
+gara) disegnate dal modello di Pinedra sono giuste. Il progetto di Ultim@te Race Pro ha lo script per rifarlo.
+
 ### Schermo e suono veri
 
 Con `costruisci --sdl` (serve SDL2 e OpenGL: `sudo apt install libsdl2-dev libgl-dev`) il
@@ -321,7 +361,7 @@ registrare il suono su file: `SDL_AUDIODRIVER=disk SDL_DISKAUDIOFILE=suono.raw`.
 
 `--impostazioni FILE` legge le impostazioni da un file di testo, una riga `chiave = valore`. Le
 chiavi che sono anche opzioni (`formato`, `schermo-intero`, `sincronia`, `fps-max`, `mostra-fps`,
-`cd-volume`, `cd-audio`, `niente-pad`, `pad-zona-morta`, `pad-acceleratore`, `mhz`) valgono come
+`cd-volume`, `suono-volume`, `cd-audio`, `niente-pad`, `pad-zona-morta`, `pad-acceleratore`, `mhz`) valgono come
 l'opzione; le altre sono del progetto, che le legge con `win_impostazione("chiave")`. Vince la riga
 di comando, poi il file, poi il valore predefinito.
 
@@ -474,6 +514,15 @@ Senza immagini 3D da mezzo secondo (menu, caricamenti) l'orologio torna quello d
 menu restano usabili. Un progetto che mostra le immagini per conto suo chiama `win_immagine_3d()`
 a ogni immagine finita.
 
+**Due prove identiche, bit per bit.** Con `WINFINTO_OROLOGIO=finto` nell'ambiente l'orologio del sistema
+non entra più da nessuna parte: quello del programma parte da un valore fisso e avanza di 20
+microsecondi a ogni lettura (più 1/N di secondo a immagine con `--fps-finti N`), la data è fissa, il
+suono non apre nessun dispositivo e segue quell'orologio, e le attese interne (eventi, immagini 2D) si
+contano su quello. Due prove con gli stessi ingressi fanno allora esattamente le stesse cose: si può
+confrontare un'impronta della memoria fra due traduzioni dello stesso programma (per esempio con e
+senza `--locali`) o fra due processori. `win_orologio_avanza`, se il progetto la imposta, è chiamata a
+ogni avanzamento. A schermo non serve a niente: è per le prove senza finestra.
+
 ### Pad e joystick
 
 Con `--sdl` i pad e i joystick collegati (fino a 4) diventano joystick di Windows, sia per le
@@ -569,6 +618,8 @@ avvio --cd-audio ~/giochi/gioco/disco.cue ... PROGRAMMA.EXE  # immagine BIN/CUE
   per traccia) o `WAVE`; le posizioni sono quelle del disco.
 - Altri formati (FLAC, OGG, MP3) si convertono prima: `ffmpeg -i 02.flac 02.wav`.
 - `--cd-volume N`: volume in percento (100).
+- `--suono-volume N`: volume degli altri suoni del programma (DirectSound), in percento (100). Se il programma suona
+  anche la musica con DirectSound, il progetto segna quel buffer con `win_suono_musica(oggetto, 1)`: segue `--cd-volume`.
 
 Comandi: `open` (anche `open x type cdaudio alias y`), `close`, `set` (`time format milliseconds`,
 `tmsf`, `msf`; `audio all off/on`), `status` (`number of tracks`, `length`, `position`, `mode`,
@@ -832,6 +883,8 @@ Firefox dalla 153; Safari e iOS non ancora.
 
 ### Limiti
 
+- ARM a 32 bit (Linux): provato in emulazione con zig e una SDL2 statica; il programma va collegato a un indirizzo fisso alto
+  (`-no-pie -Wl,--image-base=0x70000000`), perché la memoria del programma originale sta sotto 0x40000000. `costruisci` non lo fa da solo.
 - Linux x86-64, Windows a 64 bit e browser (WebAssembly con JSPI); su Linux il programma va compilato
   a posizione indipendente (`-fPIE -pie`, lo fa `costruisci`), perché l'immagine del gioco occupa i
   suoi indirizzi originali.

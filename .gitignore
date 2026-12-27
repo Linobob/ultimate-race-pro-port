@@ -10,3 +10,4 @@ __pycache__/
 *.pyc
 .venv/
 lavoro-*/
+/port/costruzione_generata.h

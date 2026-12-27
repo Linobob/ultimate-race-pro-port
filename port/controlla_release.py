@@ -16,7 +16,7 @@ import tempfile
 import zipfile
 
 QUI = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-NOSTRI = {'recomplauncher.json', 'README.txt', 'THIRD-PARTY.txt'}
+NOSTRI = {'recomplauncher.json', 'README.txt', 'THIRD-PARTY.txt', 'BUILD.txt'}
 LINUX = NOSTRI | {'AppRun', '.DirIcon', 'ultimate-race-pro.png', 'ultimate-race-pro.desktop', 'usr/bin/ultimate-race-pro'}
 WINDOWS = NOSTRI | {'Ultimate Race Pro.exe'}
 

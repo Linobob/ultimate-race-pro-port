@@ -89,6 +89,7 @@ static void colore(uint32_t c, float *v)
     v[0] = r / 255.0f; v[1] = g / 255.0f; v[2] = b / 255.0f; v[3] = a / 255.0f;
 }
 
+#ifndef WINFINTO_GL1
 /* --- shader --------------------------------------------------------------------------------- */
 static const char *vs =
     "#version 120\n"
@@ -213,6 +214,7 @@ static void prepara_shader(void)
     }
     win_log("Glide: %d texture legate insieme", max_slot);
 }
+#endif
 
 /* --- texture -------------------------------------------------------------------------------- */
 /* LOD 0 = 256 pixel ... 8 = 1; proporzioni 0 = 8x1 ... 3 = 1x1 ... 6 = 1x8. */
@@ -255,6 +257,10 @@ static uint32_t texel(int formato, const uint8_t *p)
 }
 
 typedef struct { uint32_t ind, fine, info[4]; GLuint gl; int l, h; float scala_s, scala_t; int cs, ct, fmin, fmag, slot; } texture;
+#ifdef WINFINTO_GL1
+static void gl1_texture_nuova(texture *t, uint32_t *rgba);
+static texture *gl1_legata;                     /* la texture legata ora (una sola unità) */
+#endif
 #define TEXTURE 4096
 static texture tex[TEXTURE];
 static int n_tex;
@@ -263,6 +269,9 @@ static texture *attiva;
 static void scarta_texture(uint32_t da, uint32_t a)
 {
     n_slot = 0;                                 /* le texture si spostano nell'elenco: si rilegano */
+#ifdef WINFINTO_GL1
+    gl1_legata = NULL;
+#endif
     for (int k = 0; k < n_tex; k++) tex[k].slot = 0;
     for (int k = 0; k < n_tex; k++)
         if (tex[k].ind < a && tex[k].fine > da) {
@@ -294,6 +303,11 @@ static texture *trova_texture(uint32_t ind, const uint32_t *info)
     for (int i = 0; i < t->l * t->h; i++) rgba[i] = texel((int)info[3], memoria_tex + ind + (uint32_t)(i * bpt));
     glGenTextures(1, &t->gl);
     glBindTexture(GL_TEXTURE_2D, t->gl);
+#ifdef WINFINTO_GL1
+    gl1_texture_nuova(t, rgba);
+    free(rgba);
+    return t;
+#endif
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, t->l, t->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     free(rgba);
     /* migliorie facoltative (--mipmap, --anisotropico): i livelli più piccoli li fa OpenGL */
@@ -322,6 +336,7 @@ static GLenum fattore_blend(int f, int sorgente)
     }
 }
 
+#ifndef WINFINTO_GL1
 /* Il gioco passa di continuo fra "opaco" (fusione 1, 0) e "trasparente secondo l'alfa" (alfa, 1 - alfa),
  * spesso a ogni poligono. Per OpenGL diventano una sola fusione, (alfa, 1 - alfa): nei poligoni opachi
  * lo shader mette l'alfa a 1 (vert_gl.opaco), e colore x 1 + schermo x 0 è lo stesso colore. Così il
@@ -389,18 +404,22 @@ static void applica_stato(int con_texture)
     (void)con_texture;
 }
 
+#endif
+
 /* --- vertici -------------------------------------------------------------------------------- */
 static float w_nebbia[65];
 static float nebbia_di(float w)
 {
     /* la tabella ha 64 valori a w = 2^(3 + i/4) / (8 - i%4) circa; in mezzo si interpola */
     if (w <= w_nebbia[0]) return st.nebbia[0] / 255.0f;
-    for (int i = 1; i < 64; i++)
-        if (w < w_nebbia[i]) {
-            float f = (w - w_nebbia[i - 1]) / (w_nebbia[i] - w_nebbia[i - 1]);
-            return (st.nebbia[i - 1] + f * (st.nebbia[i] - st.nebbia[i - 1])) / 255.0f;
-        }
-    return st.nebbia[63] / 255.0f;
+    if (!(w < w_nebbia[63])) return st.nebbia[63] / 255.0f;
+    int da = 1, a = 63;                         /* il primo i con w < w_nebbia[i]: la tabella cresce */
+    while (da < a) {
+        int m = (da + a) / 2;
+        if (w < w_nebbia[m]) a = m; else da = m + 1;
+    }
+    float f = (w - w_nebbia[da - 1]) / (w_nebbia[da] - w_nebbia[da - 1]);
+    return (st.nebbia[da - 1] + f * (st.nebbia[da] - st.nebbia[da - 1])) / 255.0f;
 }
 
 /* Un vertice pronto per OpenGL. I triangoli si raccolgono in un lotto e si disegnano tutti insieme
@@ -408,7 +427,12 @@ static float nebbia_di(float w)
  * mostrare l'immagine, scrivere nello schermo. La Glide riceve i triangoli uno per uno: disegnarli
  * uno per uno costava una chiamata di disegno ciascuno, e con molte auto in vista erano migliaia
  * per immagine. L'ordine dei triangoli non cambia, quindi l'immagine resta la stessa. */
+#ifdef WINFINTO_GL1
+typedef struct { float pos[4]; uint8_t col[4]; float t0[2], neb; } vert_gl;      /* come lo vuole glDrawArrays */
+#define SEGNA_SLOT(q, slot) ((void)(slot))
+#else
 typedef struct { float t0[2], neb, opaco, col[4], pos[4]; } vert_gl;
+#define SEGNA_SLOT(q, slot) ((q).opaco += 2.0f * (float)(slot))
 
 static void emetti(const vert_gl *q)
 {
@@ -447,6 +471,8 @@ static void vertice(uint32_t v, vert_gl *q)
     if (!origine_basso) yn = -yn;
     q->pos[0] = xn * w; q->pos[1] = yn * w; q->pos[2] = (2.0f * d - 1.0f) * w; q->pos[3] = w;
 }
+
+#endif
 
 static int dimensione_vertice(void) { return 36 + 12 * win_glide_tmu; }
 
@@ -520,9 +546,12 @@ static void descrivi_immagine(void)
 /* --- il lotto ------------------------------------------------------------------------------- */
 static vert_gl *lotto;
 static int n_lotto, max_lotto;
+#ifndef WINFINTO_GL1
 static texture *slot_tex[16];                  /* quale texture sta su ogni unità */
+#endif
 static unsigned conta_disegni, conta_triangoli, conta_immagini;      /* per il registro */
 
+#ifndef WINFINTO_GL1
 /* Disegna i triangoli raccolti (lo stato OpenGL è già quello giusto: applica_stato è stato
  * chiamato per il primo, e da allora niente è cambiato). */
 static void lotto_svuota(void)
@@ -535,6 +564,8 @@ static void lotto_svuota(void)
     n_lotto = 0;
 }
 
+#endif
+#ifndef WINFINTO_GL1
 static void lotto_aggiungi(const vert_gl *q)
 {
     if (n_lotto == max_lotto) {
@@ -545,11 +576,15 @@ static void lotto_aggiungi(const vert_gl *q)
     lotto[n_lotto++] = *q;
 }
 
+#endif
 static int texture_serve(void)
 {
     return attiva && (st.c_alt == 1 || st.a_alt == 1 || st.c_fat == 4 || st.c_fat == 12 || st.a_fat == 4 || st.a_fat == 12);
 }
 
+#ifdef WINFINTO_GL1
+#include "winfinto_glide_gl1.h"      /* stato, vertici e lotto per OpenGL 1.x senza shader */
+#else
 /* La texture per i prossimi triangoli: già legata, o legata su un'unità libera. Se le unità sono
  * finite, si disegna quello che c'è e si ricomincia. Ritorna l'unità (1..15). */
 static int slot_per(texture *t)
@@ -605,10 +640,33 @@ static int lotto_prepara(void)
     return texture_serve() ? slot_per(attiva) : 0;
 }
 
+#endif
+
+/* WINFINTO_GLIDE_STATI=1: il registro elenca ogni combinazione di stato con cui il programma disegna
+ * (una riga la prima volta che compare). Serve a sapere che cosa una Glide ridotta deve saper fare. */
+static void elenca_stato(void)
+{
+    static int chiesto = -1, n_visti;
+    static int visti[256][20];
+    if (chiesto < 0) chiesto = getenv("WINFINTO_GLIDE_STATI") != NULL;
+    if (!chiesto) return;
+    int s[20] = { st.c_fn, st.c_fat, st.c_loc, st.c_alt, st.c_inv, st.a_fn, st.a_fat, st.a_loc, st.a_alt, st.a_inv,
+                  attiva ? st.t_rgb + 2 * st.t_alfa + 4 * st.t_inv_rgb + 8 * st.t_inv_alfa : -1,
+                  st.test_fn, st.test_fn == 7 ? 0 : (int)(st.test_rif & 255), st.blend[0], st.blend[1],
+                  st.prof_modo, st.prof_modo ? st.prof_fn : 0, st.prof_maschera, st.nebbia_modo & 0xff, st.chiave_on };
+    for (int k = 0; k < n_visti; k++) if (!memcmp(visti[k], s, sizeof s)) return;
+    if (n_visti == 256) return;
+    memcpy(visti[n_visti++], s, sizeof s);
+    win_log("Glide stato %d: colore fn %d fat %d loc %d alt %d inv %d, alfa fn %d fat %d loc %d alt %d inv %d, texture %d, "
+            "prova alfa %d rif %d, fusione %d %d, profondita' %d fn %d scrive %d, nebbia %d, chiave %d\n", n_visti,
+            s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9], s[10], s[11], s[12], s[13], s[14], s[15], s[16], s[17], s[18], s[19]);
+}
+
 static void disegna(GLenum tipo, int n, const uint32_t *v)
 {
     vert_gl q[64];
     if (!aperta || n < 1) return;
+    elenca_stato();
     int via = n >= 3 && scartato(v[0], v[1], v[2]);
     if (descrivi_fase == 2) descrivi_poligono(n, v, via);
     if (via) return;
@@ -617,7 +675,7 @@ static void disegna(GLenum tipo, int n, const uint32_t *v)
     if (tipo == GL_TRIANGLES || tipo == GL_TRIANGLE_FAN) {
         if (n < 3) return;
         int slot = lotto_prepara();
-        for (int k = 0; k < n; k++) { vertice(v[k], &q[k]); q[k].opaco += 2.0f * (float)slot; }
+        for (int k = 0; k < n; k++) { vertice(v[k], &q[k]); SEGNA_SLOT(q[k], slot); }
         for (int k = 1; k + 1 < n; k++) {             /* un ventaglio diventa triangoli 0, k, k+1 */
             lotto_aggiungi(&q[0]); lotto_aggiungi(&q[k]); lotto_aggiungi(&q[k + 1]);
             conta_triangoli++;
@@ -627,10 +685,14 @@ static void disegna(GLenum tipo, int n, const uint32_t *v)
     /* linee e punti (rari): subito, come prima */
     int slot = lotto_prepara();
     lotto_svuota();
-    for (int k = 0; k < n; k++) { vertice(v[k], &q[k]); q[k].opaco += 2.0f * (float)slot; }
+    for (int k = 0; k < n; k++) { vertice(v[k], &q[k]); SEGNA_SLOT(q[k], slot); }
+#ifdef WINFINTO_GL1
+    gl1_disegna(tipo, q, n);
+#else
     glBegin(tipo);
     for (int k = 0; k < n; k++) emetti(&q[k]);
     glEnd();
+#endif
     conta_disegni++;
 }
 
@@ -665,6 +727,11 @@ static void conta_immagine(void)
 }
 
 /* --- funzioni di Glide ---------------------------------------------------------------------- */
+#ifdef WINFINTO_GL1
+#define GL1_LASCIA() gl1_lascia()
+#else
+#define GL1_LASCIA() ((void)0)
+#endif
 #define GLIDE(nome) WIN_BASE(GLIDE2X, nome)
 
 GLIDE(grGlideInit)            { return 0; }
@@ -690,7 +757,11 @@ GLIDE(grSstWinOpen)
     win_log("Glide: schermo %dx%d, colori in formato %d, origine %s", larg, alt, formato_colore, origine_basso ? "in basso" : "in alto");
     if (win_gl_inizia3d(larg, alt)) { win_log("Glide: niente OpenGL, si prosegue senza disegnare"); aperta = 0; return 1; }
     prepara_shader();
+#ifdef WINFINTO_GL1
+    win_gl_svuota = gl1_lascia;
+#else
     win_gl_svuota = lotto_svuota;
+#endif
     win_gl_descrivi = descrivi_chiedi;
     for (int i = 0; i < 64; i++) w_nebbia[i] = (float)(pow(2.0, 3.0 + (double)(i >> 2)) / (8 - (i & 3)));
     stato_iniziale();
@@ -703,6 +774,9 @@ static void chiudi(void)
 {
     if (!aperta) return;
     lotto_svuota();
+#ifdef WINFINTO_GL1
+    gl1_lascia();
+#endif
     aperta = 0;
     glUseProgram(0);
     glDisable(GL_SCISSOR_TEST); glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND);
@@ -720,12 +794,15 @@ GLIDE(grBufferClear)
     lotto_svuota();
     applica_stato(0);
     colore(a[0], c);
+#ifdef WINFINTO_GL1
+    for (int k = 0; k < 3; k++) c[k] = gl1_gamma[(int)(c[k] * 255.0f + 0.5f)] / 255.0f;
+#endif
     glClearColor(c[0], c[1], c[2], 1.0f);
     glClearDepth(st.prof_modo == 2 || st.prof_modo == 4 ? 1.0 : (a[2] & 0xffff) / 65535.0);
     glClear(GL_COLOR_BUFFER_BIT | (st.prof_maschera ? GL_DEPTH_BUFFER_BIT : 0));
     return 0;
 }
-GLIDE(grBufferSwap)           { if (aperta) { lotto_svuota(); conta_immagine(); descrivi_immagine(); win_gl_scambia(); } triangoli = 0; n_slot = 0; sporco = 2; return 0; }
+GLIDE(grBufferSwap)           { if (aperta) { GL1_LASCIA(); lotto_svuota(); conta_immagine(); descrivi_immagine(); win_gl_scambia(); } triangoli = 0; n_slot = 0; sporco = 2; return 0; }
 
 GLIDE(grDrawPolygon)
 {
@@ -882,7 +959,8 @@ GLIDE(grTexSource)
     /* unità, indirizzo, pari o dispari, GrTexInfo */
     uint32_t info[4] = { M32(a[3]), M32(a[3] + 4), M32(a[3] + 8), M32(a[3] + 12) };
     if (a[0] != 0) return 0;
-    if (attiva && attiva->ind == a[1] && !memcmp(attiva->info, info, sizeof info)) return 0;
+    if (attiva && attiva->ind == a[1] && attiva->info[0] == info[0] && attiva->info[1] == info[1]
+        && attiva->info[2] == info[2] && attiva->info[3] == info[3]) return 0;
     attiva = trova_texture(a[1], info);
     return 0;
 }
@@ -949,6 +1027,11 @@ GLIDE(grLfbUnlock)
     /* un'immagine fatta solo di scrittura diretta (le schermate di caricamento) si mostra intera,
      * anche se c'è un ritaglio (win_gl_ritaglio): quello vale per la scena 3D */
     if (!triangoli) { win_gl_ritaglio_sospeso(1); sporco = 2; }
+#ifdef WINFINTO_GL1
+    gl1_lfb(lfb_tex);
+    win_gl_ritaglio_sospeso(0);
+    return 1;
+#endif
     applica_stato(0);
     glUniform1i(u_lfb, 1);
     {   /* "nitido": i pixel si ingrandiscono interi e si sfumano solo i bordi */

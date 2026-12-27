@@ -324,6 +324,17 @@ win_tema urp_tema = {
 void urp_comandi(void);                     /* menu.c */
 void urp_comandi_menu(void);                /* comandi.c: "Quit Race" */
 void urp_comandi_leggi(void);
+/* L'etichetta della costruzione (nota 81): la scrive port/etichetta.sh, chiamata dagli script che costruiscono. */
+#if defined(__has_include)
+#if __has_include("costruzione_generata.h")
+#include "costruzione_generata.h"
+#endif
+#endif
+#ifndef URP_COSTRUZIONE
+#define URP_COSTRUZIONE "development build"
+#endif
+static void costruzione_niente(void) { win_log("Costruzione: " URP_COSTRUZIONE); }
+
 void win_progetto_impostazioni(void)
 {
     urp_comandi_menu();
@@ -359,18 +370,42 @@ void win_progetto_impostazioni(void)
                       "As in 1998, the opponents' cars are simplified even up close and keep switching model.");
     win_aggiungi_voce("distanza", "Draw distance", "originale|400|800|massima", "as in 1998|400 m|800 m|maximum", "massima",
                       "As in 1998, the game's own option decides (120 to 200 m) and the track pops in. Maximum: up to where the fog hides everything.");
+    win_aggiungi_voce("cd-volume", "Music volume", "0|20|40|60|80|100|120|150|200",
+                      "off|20%|40%|60%|80%|100%|120%|150%|200%", "100", "Music of the races, of the menus and of the intro film.");
+    win_aggiungi_voce("suono-volume", "Effects volume", "0|20|40|60|80|100|120|150|200",
+                      "off|20%|40%|60%|80%|100%|120%|150%|200%", "100", "Engines, tyres, crashes, weather and the sounds of the menus.");
+    win_aggiungi_voce("sterzo-pad", "Steering response", "lineare|morbido|molto-morbido", "linear|soft|very soft", "lineare",
+                      "Steering with a gamepad stick. Soft: gentler near the centre, still full at the end. Not for keyboard, D-pad and wheel.");
+    win_voce_gruppo("sterzo-pad", "Controls");
+    win_aggiungi_voce("sterzo-velocita", "Steering speed", "immediata|rapida|media|lenta|molto-lenta", "instant|fast|medium|slow|very slow", "immediata",
+                      "How fast the steering can grow when you push a gamepad stick all at once. Slower: the car slides less. Going back to the centre is always instant.");
+    win_voce_gruppo("sterzo-velocita", "Controls");
+    win_aggiungi_voce("guida-avversari", "Opponents' driving", "corretta|originale", "fixed|as in 1998", "corretta",
+                      "As in 1998, the opponents often crash into the road dividers and toll gates of some tracks and stop there. Fixed: they go around them.");
+#ifdef URP_MISTER
+    /* Sul MiSTer (Pinedra GPU, port/mister): l'ARM regge il gioco com'era nel 1998, e una TV a 15 kHz mostra 640x480 */
+    win_voce_predefinita("dettaglio-auto", "originale");
+    win_voce_predefinita("distanza", "originale");
+    win_aggiungi_voce("finestra", "Resolution", "640x480|800x600", NULL, "640x480",
+                      "640x480 is what a 15 kHz TV on the analog output shows, and it is lighter. 800x600 is sharper on HDMI.");
+    win_voce_gruppo("finestra", "Display");
+#endif
     urp_menu_voci();
     campionato_voci();
     win_voce_gruppo("campo-visivo", "Graphics");
     win_voce_gruppo("dettaglio-auto", "Graphics");
     win_voce_gruppo("distanza", "Graphics");
     /* i comandi del gioco (tipo, sensibilità, tasti): una riga del gruppo Controls che apre la nostra schermata */
+    win_aggiungi_azione("Game", "Build: " URP_COSTRUZIONE, "Which version this is: version, variant, state of the code, date. Tell it when you report a problem.", costruzione_niente);
     win_aggiungi_azione("Controls", "Customize Controls", "Keyboard, gamepad and wheel: the keys and buttons of the game, sensitivity, calibration.", urp_comandi);
     campionato_azioni();                        /* gruppo Game: Reset Progress */
 }
 
 /* La fisica a passo fisso (fisica.c, nota 25), sempre: quella del 1998, che cambia con gli fps, resta solo
  * per le prove (URP_FISICA=originale). */
+void urp_sterzo_applica(void);                  /* comandi.c */
+void urp_sterzo_velocita_applica(void);         /* comandi.c */
+void urp_avversari_applica(void);               /* avversari.c */
 void urp_fisica_scegli(int originale);
 static void fisica(void)
 {
@@ -397,12 +432,16 @@ void win_progetto_impostazioni_cambiate(void)
     formato_schermo();
     distanza_disegno();
     fisica();
+    urp_sterzo_applica();
+    urp_sterzo_velocita_applica();
+    urp_avversari_applica();
     campionato_impostazioni();
     urp_dettagli_in_gara();
 }
 
 void win_progetto_inizio(void)
 {
+    win_log("Ultim@te Race Pro, costruzione: " URP_COSTRUZIONE);        /* serve nei registri che arrivano da chi prova */
     urp_comandi_leggi();
     const char *forma = win_impostazione("formato");
     if (forma && !strcmp(forma, "gioco")) { win_imposta("formato", "4:3"); win_formato = 4.0 / 3; }   /* voce tolta */
@@ -412,18 +451,38 @@ void win_progetto_inizio(void)
     formato_schermo();
     distanza_disegno();
     fisica();
+    urp_sterzo_applica();
+    urp_sterzo_velocita_applica();
+    urp_avversari_applica();
     campionato_impostazioni();
+}
+
+/* 0x4c9190 (LS_LoadSound: ECX nome del WAV, EDX dove metterlo) carica ogni suono del gioco; rende la sua struttura,
+ * con il buffer di DirectSound a +0x3c. La musica dei menu e il filmato iniziale sono WAV come gli altri: qui si
+ * segnano come musica, così seguono "Music volume" e non "Effects volume" (nota 78). */
+void f_4c9190_originale(void);
+void f_4c9190(void)
+{
+    char nome[260];
+    snprintf(nome, sizeof nome, "%s", ECX ? S(ECX) : "");
+    f_4c9190_originale();
+    for (char *p = nome; *p; p++) if (*p >= 'a' && *p <= 'z') *p -= 32;
+    if (!EAX || !M32(EAX + 0x3c) || (!strstr(nome, "MENU1") && !strstr(nome, "INTRO"))) return;
+    win_suono_musica(M32(EAX + 0x3c), 1);
+    win_log("Suono: %s segue il volume della musica", nome);
 }
 
 /* Filmati (nota 67). Il filmato iniziale è il comando LAUNCHINTRO, 0x430540; i titoli di coda all'uscita sono
  * 0x42d180 (ECX = 1 i "WinCredits", 0 gli altri; legge InterExe>Credits>...). Tutte e due tornano a filmato finito o
  * saltato con Esc. Intanto Tab (e il tasto Guide del pad, e la ⚙ della pagina) non aprono il menu, e nel browser la
  * pagina tiene SKIP in vista (Module.onUrpFilmato). */
+extern int urp_in_filmato;
 static void filmato(int si)
 {
     static int menu_prima;
     if (si) { menu_prima = win_menu_in_gioco; win_menu_in_gioco = 0; }
     else win_menu_in_gioco = menu_prima;
+    urp_in_filmato = si;                    /* comandi.c: A o Start del pad lo saltano */
     win_log("Filmato %s", si ? "iniziato: niente menu con Tab" : "finito");
 #ifdef __EMSCRIPTEN__
     EM_ASM({ if (Module.onUrpFilmato) Module.onUrpFilmato($0); }, si);

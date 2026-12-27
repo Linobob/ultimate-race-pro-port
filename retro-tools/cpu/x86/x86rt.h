@@ -22,8 +22,9 @@
 /* Tipo dei registri x87. Di norma long double: sui processori x86 è l'x87 vero (80 bit).
  * In WebAssembly long double è a 128 bit calcolato in software, molto lento: lì si usa double
  * (53 bit di mantissa invece di 64, come un x87 con la precisione a 53 bit che usano molti giochi).
+ * Sull'ARM a 32 bit long double è già a 64 bit: vale lo stesso.
  * Si può scegliere a mano definendo X86_FL_DOUBLE prima di includere questo file. */
-#if defined(__wasm__) && !defined(X86_FL_DOUBLE)
+#if (defined(__wasm__) || defined(__arm__)) && !defined(X86_FL_DOUBLE)
 #define X86_FL_DOUBLE
 #endif
 #ifdef X86_FL_DOUBLE
@@ -161,6 +162,17 @@ static inline uint16_t x86_fnstsw(void)
     return sw;
 }
 
+/* La stessa, per il codice con lo stack x87 statico (x86_a_c.py, locali): la cima la dice chi chiama. */
+static inline uint16_t x86_fnstsw_t(int cima)
+{
+    int vera = X.ftop;
+    X.ftop = cima;
+    uint16_t sw = x86_fnstsw();
+    X.ftop = vera;
+    return sw;
+}
+void x86_x87_sbilanciato(uint32_t indirizzo);  /* (locali) una chiamata ha spostato lo stack x87 diversamente dal previsto */
+
 static inline void x86_fnclex(void)
 {
     X.fsw &= ~0x00ff;
@@ -208,6 +220,9 @@ static inline void x86_fldcw(uint16_t cw)
 #if defined(__i386__) || defined(__x86_64__)
     cw |= 0x003f;            /* le eccezioni restano mascherate: mai un segnale dal sistema */
     __asm__ volatile ("fldcw %0" : : "m" (cw));
+#elif defined(__arm__)
+    /* niente fesetround: cambiare modo costa caro sull'ARM, e i programmi lo fanno a ogni conversione
+     * in intero (che sceglie l'arrotondamento a mano, in x86_arrotonda) */
 #else
     static const int modo[4] = { FE_TONEAREST, FE_DOWNWARD, FE_UPWARD, FE_TOWARDZERO };
     fesetround(modo[(cw >> 10) & 3]);
@@ -240,13 +255,40 @@ static inline x86_fl x86_arrotonda(x86_fl v)
     }
 #endif
 }
+#ifndef X86_X87_VERO
+/* Senza x87: per i numeri che stanno comodi in 32 bit l'arrotondamento si fa a mano dalla parte intera e dal
+ * resto (esatti), senza chiamare la libreria matematica (sull'ARM a 32 bit trunc e rint sono funzioni lente).
+ * Rende 0 se il numero è fuori da quell'intervallo: allora si passa dalla strada generale. */
+static inline int x86_intero_svelto(x86_fl v, int32_t *esito)
+{
+    if (!(v > -2147483000.0 && v < 2147483000.0)) return 0;
+    int32_t t = (int32_t)v;                 /* verso lo zero */
+    x86_fl r = v - (x86_fl)t;               /* esatto, con il segno di v */
+    switch ((X.fcw >> 10) & 3) {
+    case 0: if (r > 0.5 || (r == 0.5 && (t & 1))) t++; else if (r < -0.5 || (r == -0.5 && (t & 1))) t--; break;
+    case 1: if (r < 0) t--; break;
+    case 2: if (r > 0) t++; break;
+    default: break;
+    }
+    *esito = t;
+    return 1;
+}
+#endif
 static inline uint16_t x86_fist16(x86_fl v)
 {
+#ifndef X86_X87_VERO
+    int32_t t;
+    if (x86_intero_svelto(v, &t)) return (t >= -32768 && t <= 32767) ? (uint16_t)(int16_t)t : 0x8000;
+#endif
     x86_fl r = x86_arrotonda(v);
     return (r >= -32768.0 && r <= 32767.0) ? (uint16_t)(int16_t)r : 0x8000;
 }
 static inline uint32_t x86_fist32(x86_fl v)
 {
+#ifndef X86_X87_VERO
+    int32_t t;
+    if (x86_intero_svelto(v, &t)) return (uint32_t)t;
+#endif
     x86_fl r = x86_arrotonda(v);
     return (r >= -2147483648.0 && r <= 2147483647.0) ? (uint32_t)(int32_t)r : 0x80000000u;
 }
@@ -351,16 +393,18 @@ static inline x86_fl x86_f2xm1(x86_fl v) { return X86_LM(exp2)(v) - 1.0; }
 
 /* Le istruzioni intere, che lavorano sullo stack x87. Fuori dall'intervallo ammesso (2^63) seno,
  * coseno e tangente lasciano il valore com'è e alzano C2. */
-static inline void x86_op_fsin(void)
+static inline void x86_s_fsin(x86_fl *v)            /* le x86_s_...: sul valore dato, per lo stack x87 statico */
 {
-    if (X86_FUORI(ST(0))) { X.fsw |= X86_C2; return; }
-    X.fsw &= ~X86_C2; ST(0) = x86_fsin(ST(0));
+    if (X86_FUORI(*v)) { X.fsw |= X86_C2; return; }
+    X.fsw &= ~X86_C2; *v = x86_fsin(*v);
 }
-static inline void x86_op_fcos(void)
+static inline void x86_s_fcos(x86_fl *v)
 {
-    if (X86_FUORI(ST(0))) { X.fsw |= X86_C2; return; }
-    X.fsw &= ~X86_C2; ST(0) = x86_fcos(ST(0));
+    if (X86_FUORI(*v)) { X.fsw |= X86_C2; return; }
+    X.fsw &= ~X86_C2; *v = x86_fcos(*v);
 }
+static inline void x86_op_fsin(void) { x86_s_fsin(&ST(0)); }
+static inline void x86_op_fcos(void) { x86_s_fcos(&ST(0)); }
 static inline void x86_op_fsincos(void)
 {
     if (X86_FUORI(ST(0))) { X.fsw |= X86_C2; return; }
@@ -382,20 +426,19 @@ static inline void x86_op_fyl2x(void)
     ST(1) = x86_fyl2x(ST(1), ST(0)); x86_fpop();
 #endif
 }
-static inline void x86_op_fscale(void)
+static inline x86_fl x86_s_fscale(x86_fl v, x86_fl n)
 {
-    x86_fl n = ST(1);
 #ifdef X86_X87_VERO
-    x86_fl v = ST(0);
     __asm__ volatile ("fscale" : "+t" (v) : "u" (n));
-    ST(0) = v;
+    return v;
 #else
-    if (__builtin_isnan(n)) { ST(0) = n; return; }
+    if (__builtin_isnan(n)) return n;
     if (n > 100000.0) n = 100000.0;
     if (n < -100000.0) n = -100000.0;
-    ST(0) = X86_LM(scalbn)(ST(0), (int)n);
+    return X86_LM(scalbn)(v, (int)n);
 #endif
 }
+static inline void x86_op_fscale(void) { ST(0) = x86_s_fscale(ST(0), ST(1)); }
 
 /* fsqrt */
 static inline x86_fl x86_fsqrt(x86_fl v)

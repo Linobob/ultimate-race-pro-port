@@ -56,7 +56,7 @@ L_401016:
   flag vivi sul grafo dei salti): nell'esempio sopra `add` non ne calcola nessuno.
 - **x87** con uno stack di otto registri di tipo `x86_fl` e la parola di controllo. `x86_fl` è
   `long double`: su processori x86 è l'x87 vero, quindi precisione e arrotondamento sono quelli
-  dell'originale. In WebAssembly (o definendo `X86_FL_DOUBLE`) è `double`, perché lì `long double`
+  dell'originale. In WebAssembly e su ARM a 32 bit (o definendo `X86_FL_DOUBLE`) è `double`, perché lì `long double`
   è a 128 bit in software: 53 bit di mantissa, l'arrotondamento all'intero fatto a mano secondo la
   parola di controllo, i numeri a 80 bit in memoria convertiti. Con l'x87 vero l'arrotondamento
   all'intero, la radice, `fscale` e `fprem` sono le istruzioni x87 stesse (`asm volatile`), non la
@@ -150,6 +150,41 @@ fatte, fallite = tr.traduci_tutte([0x401000], chiusura=True)
 open('tradotto.c', 'w').write(scrivi_c(fatte))
 ```
 
+### Registri locali (`--locali`)
+
+Di norma i registri stanno nella variabile globale `X`: è semplice, ma il compilatore deve rileggerli
+dopo ogni scrittura in memoria, perché non può sapere se quella scrittura li ha toccati, e lo stack
+x87 è un vettore con l'indice calcolato a ogni accesso. Sui processori lenti si paga caro. Con
+`--locali` (`Traduttore.locali = True` e `scrivi_c(..., locali=True)`) il C cambia così:
+
+- **Registri in variabili della funzione** (`x86_La`, `x86_Lc`...; i nomi `EAX`, `AL`... diventano
+  quelle). Con `X` si scambiano solo prima e dopo ogni chiamata e all'uscita, e solo i registri che
+  servono: quelli scritti dopo l'ultimo scambio vanno in `X`, quelli letti più avanti si riprendono.
+  Fra una funzione e l'altra lo stato sta in `X` come sempre, quindi le funzioni scritte a mano e il
+  resto del programma non cambiano.
+- **Stack x87 statico.** Nel codice compilato la profondità dello stack x87 in ogni punto è fissa: i
+  valori che la funzione ci mette diventano variabili (`x86_F1` il primo, `x86_F2` il secondo...). Serve
+  sapere di quanto ogni chiamata sposta lo stack (0, +1 se rende un numero in virgola mobile, negativo
+  per gli aiuti come `_ftol`): si calcola dalla funzione chiamata. Per le chiamate a destinazione
+  calcolata si deduce da quello che il codice fa dopo, e il C controlla che sia andata così: se no
+  chiama `x86_x87_sbilanciato(indirizzo)`, da fornire come le altre. Le funzioni che non si prestano
+  (usano valori messi da chi le chiama, `fnsave`, `fptan`...) restano come senza `--locali`.
+- **Funzioni minuscole in linea**: poche istruzioni che copiano valori e poi `ret` (tipicamente le
+  conversioni in intero `fistp` + `mov` + `ret`, chiamate centinaia di volte).
+- **Chiamate indirette** con una tabella a dispersione invece di uno `switch`.
+
+`--effetti-x87 FILE` (`Traduttore.effetti_noti`) dice l'effetto delle funzioni che il traduttore non
+capisce da solo, di solito pezzi in assembly della libreria C del programma: una riga per funzione,
+`0x4f3a0a -1   # _CIfmod`. Se ne manca una il programma si ferma al controllo qui sopra e dice quale
+chiamata guardare. `Traduttore.non_in_linea` è l'insieme delle funzioni da chiamare sempre (quelle
+che un progetto riscrive).
+
+Senza `--locali` il C prodotto è identico, byte per byte, a quello di prima.
+
+Su Ultim@te Race Pro (4.330 funzioni, 878 con x87 di cui 826 con lo stack statico; 71 funzioni
+minuscole in linea, una in 795 punti): il codice compilato cala del 30 % e una gara senza grafica
+gira da 2 a 3 volte più veloce su x86-64; su ARM a 32 bit vedi le note del progetto.
+
 ## confronta_x86.py
 
 ```
@@ -168,6 +203,7 @@ più di 200.000 istruzioni) vengono scartati e sostituiti.
 |---|---|
 | `--tutte` | tutte le funzioni chiamate direttamente; `--massimo N` ne prende N sparse |
 | `--isolate` | prova ogni funzione da sola (vedi sotto) |
+| `--locali` | confronta la traduzione con i registri locali con quella normale (vedi sotto); `--effetti-x87 FILE` come per `x86_a_c.py` |
 | `--prove N` | casi di prova per funzione (100) |
 | `--seme N` | seme dei numeri casuali (1): stesso seme, stessi casi |
 | `--bss-a-zero` | lascia a zero i dati non inizializzati (di norma vengono riempiti di valori di prova, altrimenti quasi ogni funzione si ferma su un puntatore nullo) |
@@ -193,6 +229,27 @@ Per avere un confronto esatto il banco compila la traduzione con `-DX86_COME_QEM
 `x86rt.h` due approssimazioni dell'emulatore (Unicorn deriva da QEMU 5): le funzioni trascendenti
 calcolate in `double`, e i bit delle eccezioni x87 nella parola di stato ridotti alla sola divisione
 per zero. Nel programma finale quell'opzione non va usata: lì si usano le istruzioni vere.
+
+### Verificare i registri locali
+
+```
+python3 confronta_x86.py GIOCO.EXE --tutte --locali [--effetti-x87 effetti.txt] [--prove 30]
+```
+
+La traduzione normale è il riferimento, già verificato con l'emulatore; `--locali` le mette accanto
+quella con i registri locali, tutte e due compilate, e le prova con gli stessi ingressi, una funzione
+alla volta come con `--isolate`. Senza emulatore basta un quarto d'ora per un eseguibile intero.
+
+- Le chiamate verso l'esterno ricevono la stessa risposta finta nei due programmi, che sposta anche lo
+  stack x87 come farebbe la funzione vera (se no il codice dopo la chiamata non avrebbe senso).
+- Dei registri x87 contano solo quelli occupati: sopra la cima la traduzione normale lascia i valori
+  intermedi, quella con i locali no.
+- Un ingresso con cui il riferimento si ferma non conta. Se il riferimento si ferma su un indirizzo
+  sbagliato e i locali no, non è un errore: con i registri locali il compilatore toglie le letture in
+  memoria il cui valore non serve.
+- Le funzioni minuscole qui restano chiamate (la risposta finta le sostituisce): l'inserimento in
+  linea si verifica facendo girare il programma intero, vedi `WINFINTO_OROLOGIO=finto` in
+  `sistemi/windows`.
 
 ## Risultati su Ultim@te Race Pro
 

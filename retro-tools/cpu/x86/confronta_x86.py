@@ -54,6 +54,7 @@ BANCO_C = r'''
 #include <setjmp.h>
 #include <unistd.h>
 #include <sys/mman.h>
+#include <sys/time.h>
 #include "x86rt.h"
 
 x86_cpu X;
@@ -67,9 +68,19 @@ void banco_avvia(uint32_t indirizzo);
  * l'emulatore. n = byte di argomenti che la funzione chiamata toglierebbe dallo stack. */
 static uint32_t finte[8];
 static unsigned nfinte;
+int x86_banco_x87;       /* (--locali) di quanto la funzione vera sposterebbe lo stack x87: lo scrive il C tradotto */
+void x86_x87_sbilanciato(uint32_t a) { (void)a; siglongjmp(salto, 5); }
+/* Le istruzioni che chiedono qualcosa alla macchina: risposte fisse (servono solo con --locali, dove le due
+ * traduzioni ricevono le stesse; il confronto con l'emulatore quelle funzioni le salta). */
+uint64_t x86_rdtsc(void) { static uint64_t t; return t += 1000; }
+void x86_cpuid(void) { EAX = 0x633; EBX = 0; ECX = 0; EDX = 0x0080f9ffu; }
+uint32_t x86_in(uint16_t porta, int byte) { return porta * 7u + (uint32_t)byte; }
+void x86_out(uint16_t porta, uint32_t valore, int byte) { (void)porta; (void)valore; (void)byte; }
 void x86_finta(uint32_t n)
 {
     uint32_t v = finte[nfinte++ & 7];
+    for (; x86_banco_x87 > 0; x86_banco_x87--) x86_fpush((x86_fl)(int32_t)v / 7);
+    for (; x86_banco_x87 < 0; x86_banco_x87++) { ST(0) = (x86_fl)(int32_t)(v ^ nfinte) / 3; x86_fpop(); }
     EAX = v; ECX = v ^ 0x55; EDX = nfinte; ESP += 4 + n;
 }
 
@@ -137,8 +148,14 @@ int main(int argc, char **argv)
         x86_fnclex();
         x86_fldcw((uint16_t)testa[9]);
         uint32_t esito = sigsetjmp(salto, 1);
-        if (!esito) { alarm(10); banco_avvia(testa[0]); }
-        alarm(0);
+        if (!esito) {
+            /* tempo massimo per caso: 10 s, o i millisecondi di BANCO_MS */
+            const char *ms = getenv("BANCO_MS");
+            if (ms) { struct itimerval t = { { 0, 0 }, { atoi(ms) / 1000, atoi(ms) %% 1000 * 1000 } }; setitimer(ITIMER_REAL, &t, NULL); }
+            else alarm(10);
+            banco_avvia(testa[0]);
+        }
+        { struct itimerval t = { { 0, 0 }, { 0, 0 } }; setitimer(ITIMER_REAL, &t, NULL); }
         { uint16_t normale = 0x037f; __asm__ volatile ("fnclex; fldcw %%0" : : "m" (normale)); }
         fwrite(&esito, 4, 1, out);
         uint32_t r[10] = { EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI, X.df, (uint32_t)X.ftop };
@@ -427,7 +444,7 @@ def _differenza(orig, trad, tolleranza):
     oreg, odf, ocima, ost, omem = orig
     if esito:
         return {1: 'la traduzione accede a memoria non valida', 2: 'la traduzione chiama codice non tradotto',
-                3: 'la traduzione solleva un\'eccezione', 4: 'la traduzione non termina'}[esito]
+                3: 'la traduzione solleva un\'eccezione', 4: 'la traduzione non termina', 5: 'stack x87 spostato diversamente dal previsto'}[esito]
     for k in range(8):
         if reg[k] != oreg[k]:
             return '%s: originale 0x%08x, traduzione 0x%08x' % (NOMI[k], oreg[k], reg[k])
@@ -559,6 +576,99 @@ def verifica(pe, ingressi, prove=100, seme=1, riempi_bss=True, escludi=(), carte
     return esiti
 
 
+def verifica_locali(pe, ingressi, prove=30, seme=1, riempi_bss=True, escludi=(), cartella=None, ottimizza='-O1',
+                    avanzamento=None, effetti=None):
+    """Confronta, funzione per funzione, la traduzione con i registri locali (Traduttore.locali) con quella
+    normale, che è il riferimento già verificato con l'emulatore. Tutte e due compilate, stessi ingressi,
+    ogni funzione da sola come con --isolate (le chiamate verso l'esterno ricevono la stessa risposta finta).
+    Qui l'emulatore non serve, quindi si fa in pochi minuti. Rende gli esiti come verifica()."""
+    banco = Banco(pe, seme, riempi_bss)
+    banco.importate_finte()
+    esiti, da_provare = [], []
+    tmp = cartella or tempfile.mkdtemp(prefix='confronta_x86_')
+    programmi = []
+    for locali in (False, True):
+        tr = Traduttore(pe, escludi)
+        tr.chiamata, tr.locali, tr.banco = 'finta_%06x', locali, True
+        tr.effetti_noti = dict(effetti or {})
+        tutte = {}
+        for ind in ingressi:
+            try:
+                tutte[ind] = tr.traduci(ind)
+            except NonTradotta as e:
+                if not locali:
+                    esiti.append({'funzione': ind, 'stato': 'non verificabile', 'motivo': 'non tradotta: %s' % e})
+                continue
+            if not locali:
+                da_provare.append(ind)
+        nome = 'locali' if locali else 'normale'
+        with open(os.path.join(tmp, nome + '.c'), 'w') as f:
+            f.write('extern int x86_banco_x87;\n')
+            f.write(x86_a_c.scrivi_c(tutte, intestazione=os.path.join(QUI, 'x86rt.h'), chiamata=tr.chiamata,
+                                     smistamento=False, locali=locali))
+            f.write(_coda_c(tr, tutte, True))
+        if locali:
+            profonde = {a_: f_.x87_massimo for a_, (f_, _) in tutte.items() if f_.x87_statico}
+        with open(os.path.join(tmp, 'banco.c'), 'w') as f:
+            f.write(BANCO_C.replace('"x86rt.h"', '"%s"' % os.path.join(QUI, 'x86rt.h'))
+                    % {'prova': PROVA, 'stack': STACK, 'dim': DIM})
+        exe = os.path.join(tmp, 'banco-' + nome)
+        c = subprocess.run(shlex.split(os.environ.get('CC') or 'gcc') + [ottimizza, '-fPIE', '-pie', '-frounding-math',
+                            '-fno-strict-aliasing', '-w', '-DX86_COME_QEMU'] + shlex.split(os.environ.get('CFLAGS_BANCO', '')) + [
+                            '-o', exe, os.path.join(tmp, 'banco.c'), os.path.join(tmp, nome + '.c'), '-lm'],
+                           capture_output=True, text=True)
+        if c.returncode:
+            raise NonTradotta('il C prodotto (%s) non si compila:\n%s' % (nome, c.stderr[:3000]))
+        programmi.append(exe)
+    with open(os.path.join(tmp, 'immagine.bin'), 'wb') as f:
+        f.write(banco.immagine())
+    ambiente = dict(os.environ, BANCO_MS='300')
+    for n, ind in enumerate(da_provare):
+        if avanzamento:
+            avanzamento(n, len(da_provare), ind)
+        with open(os.path.join(tmp, 'casi.bin'), 'wb') as f:
+            for _ in range(prove):
+                funzione, reg, prova, stack, st0, finte = banco.nuovo_caso(ind)
+                f.write(struct.pack('<18I', funzione, *reg, PAROLA_FPU, *finte) + b''.join(st0) + prova + stack)
+        in_corso = [subprocess.Popen([exe, os.path.join(tmp, 'immagine.bin'), os.path.join(tmp, 'casi.bin'),
+                                      os.path.join(tmp, 'ris%d.bin' % k)], env=ambiente,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for k, exe in enumerate(programmi)]
+        for q in in_corso:
+            q.wait()
+        a, b = (_leggi_risultati(os.path.join(tmp, 'ris%d.bin' % k)) for k in (0, 1))
+        validi = diversi = 0
+        primo = None
+        for k in range(prove):
+            if k >= len(a) or a[k][0]:                  # il riferimento non è arrivato in fondo: caso non valido
+                # (se si ferma su un indirizzo sbagliato e i locali no, non è un errore: con i registri locali il
+                # compilatore toglie le letture in memoria il cui valore non serve)
+                # (e se finisce il tempo, i locali possono farcela perché sono più veloci: esito 4)
+                if k < len(a) and a[k][0] not in (1, 4) and (k >= len(b) or not b[k][0]):
+                    diversi += 1
+                    primo = primo or 'caso %d: il riferimento si ferma (esito %d), i locali no' % (k, a[k][0])
+                continue
+            validi += 1
+            d = None
+            if k >= len(b):
+                d = 'il banco di prova si è interrotto'
+            elif b[k][0]:
+                d = 'i locali si fermano (esito %d)' % b[k][0]
+            else:                                       # i registri x87 liberi (sopra la cima) non contano
+                st_a, st_b = list(a[k][4]), list(b[k][4])
+                if profonde.get(ind, 0) > 5:            # più valori dei posti liberi del banco (5): il riferimento
+                    st_a[5:] = st_b[5:] = [b'', b'', b'']   # li scrive sopra i tre valori di prova, i locali no
+                d = _differenza((a[k][1], a[k][2], a[k][3], st_a, a[k][5]), b[k][:4] + (st_b, b[k][5]), 0)
+            if d:
+                diversi += 1
+                primo = primo or 'caso %d: %s' % (k, d)
+        info = {'funzione': ind, 'casi': validi, 'diversi': diversi, 'istruzioni': 0, 'x87': 0,
+                'stato': 'diversa' if diversi else 'uguale' if validi else 'nessun caso valido'}
+        if primo:
+            info['dettaglio'] = primo
+        esiti.append(info)
+    return esiti
+
+
 def main():
     ap = argparse.ArgumentParser(
         description='Confronta le funzioni x86 originali (emulate) con il C prodotto da x86_a_c.py.')
@@ -576,6 +686,10 @@ def main():
                     help='zona di codice da non tradurre, in esadecimale (ripetibile)')
     ap.add_argument('--ottimizza', default='-O1', help='opzione di ottimizzazione per gcc, da scrivere con l\'uguale: --ottimizza=-O2 (predefinita -O1)')
     ap.add_argument('--cartella', help='dove lasciare il C prodotto e il banco di prova')
+    ap.add_argument('--locali', action='store_true',
+                    help='confronta la traduzione con i registri locali (x86_a_c.py --locali) con quella normale, '
+                         'tutte e due compilate: senza emulatore, ogni funzione da sola')
+    ap.add_argument('--effetti-x87', metavar='FILE', help='con --locali: il file degli effetti x87 noti (vedi x86_a_c.py)')
     ap.add_argument('--json', help='salva gli esiti in un file JSON')
     args = ap.parse_args()
     try:
@@ -590,10 +704,15 @@ def main():
             ap.error('indicare almeno un indirizzo oppure --tutte')
         if args.cartella:
             os.makedirs(args.cartella, exist_ok=True)
-        esiti = verifica(pe, ingressi, args.prove, args.seme, not args.bss_a_zero, args.escludi, args.cartella,
-                         args.ottimizza,
-                         (lambda n, t, i: print('\r%d/%d' % (n + 1, t), end='', file=sys.stderr, flush=True))
-                         if len(ingressi) > 20 else None, args.isolate)
+        avanza = (lambda n, t, i: print('\r%d/%d' % (n + 1, t), end='', file=sys.stderr, flush=True)) \
+            if len(ingressi) > 20 else None
+        if args.locali:
+            esiti = verifica_locali(pe, ingressi, args.prove, args.seme, not args.bss_a_zero, args.escludi,
+                                    args.cartella, args.ottimizza, avanza,
+                                    x86_a_c.leggi_effetti(args.effetti_x87) if args.effetti_x87 else None)
+        else:
+            esiti = verifica(pe, ingressi, args.prove, args.seme, not args.bss_a_zero, args.escludi, args.cartella,
+                             args.ottimizza, avanza, args.isolate)
     except (OSError, ErrorePE, NonTradotta) as e:
         print('Errore: %s' % e, file=sys.stderr)
         return 1

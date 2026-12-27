@@ -80,7 +80,7 @@ _MAI_VARIABILI = {'call', 'ret', 'retn', 'retf', 'enter', 'leave', 'int', 'in', 
 class Istr:
     """Un'istruzione decodificata (copia leggera di quella di capstone)."""
     __slots__ = ('ind', 'dim', 'mn', 'pref', 'testo', 'op', 'bytes', 'opcode', 'modrm', 'succ', 'tabella',
-                 'coda', 'vivi', 'campo_disp', 'campo_imm')
+                 'coda', 'vivi', 'campo_disp', 'campo_imm', 'letti', 'scritti')
 
     def __init__(self, i):
         self.ind, self.dim, self.bytes = i.address, i.size, bytes(i.bytes)
@@ -94,6 +94,12 @@ class Istr:
         # dove stanno, nei byte dell'istruzione, lo spostamento e il valore immediato: (indirizzo, byte)
         self.campo_disp = (i.address + i.disp_offset, i.disp_size) if i.disp_size else None
         self.campo_imm = (i.address + i.imm_offset, i.imm_size) if i.imm_size else None
+        try:                           # registri letti e scritti, anche impliciti (per i registri locali)
+            letti, scritti = i.regs_access()
+            self.letti = frozenset(i.reg_name(r) for r in letti)
+            self.scritti = frozenset(i.reg_name(r) for r in scritti)
+        except Exception:              # capstone non lo sa dire: decide il testo prodotto
+            self.letti = self.scritti = frozenset()
 
 
 class Op:
@@ -126,6 +132,8 @@ class Funzione:
         self.importate = set()         # (dll, nome)
         self.indirette = 0             # chiamate e salti a destinazione calcolata
         self.x87 = 0
+        self.x87_statico = False       # con i registri locali: stack x87 in variabili della funzione
+        self.x87_massimo = 0           # quanti valori al più mette sullo stack x87
         self.trascendenti = set()
         self.riscritto = None          # indirizzo di un operando che altro codice riscrive
         self.macchina = set()          # istruzioni non confrontabili con un emulatore (rdtsc, cpuid, in, out, fnsave)
@@ -143,6 +151,34 @@ for _n in ('sp', 'bp', 'si', 'di'):
     REGISTRI_C.update({'e' + _n: 'E' + _n.upper(), _n: _n.upper()})
 
 
+# --- registri locali (Traduttore.locali) --------------------------------------------------------
+# Di norma i registri stanno nella variabile globale X: il compilatore deve rileggerli dopo ogni
+# scrittura in memoria, perché non sa se quella scrittura li ha toccati. Con locali=True ogni funzione
+# tiene i registri che usa in variabili sue (x86_La, x86_Lc...) e li scambia con X solo dove serve:
+# prima e dopo ogni chiamata e all'uscita. Quali registri scambiare lo decidono due analisi:
+#   sporchi: scritti dalla funzione dopo l'ultimo scambio (vanno copiati in X prima di una chiamata)
+#   vivi:    letti più avanti prima di essere riscritti (vanno ripresi da X dopo una chiamata)
+BASI = {}
+for _n in 'acdb':
+    BASI.update({'e%sx' % _n: _n, '%sx' % _n: _n, '%sl' % _n: _n, '%sh' % _n: _n})
+for _n in ('sp', 'bp', 'si', 'di'):
+    BASI.update({'e' + _n: _n, _n: _n})
+ORDINE_BASI = ('a', 'c', 'd', 'b', 'sp', 'bp', 'si', 'di')
+INTERI = frozenset('e%sx' % _n for _n in 'acdb') | frozenset(('esp', 'ebp', 'esi', 'edi'))
+_RE_REGISTRO = re.compile(r'\b(E?[A-D]X|[A-D][LH]|E?(?:SP|BP|SI|DI))\b')
+_RE_ASSEGNA = re.compile(r'\s*(=(?!=)|\+=|-=|\*=|/=|%=|\|=|&=|\^=|<<=|>>=|\+\+|--)')
+_RE_PRIMA = re.compile(r'(--|\+\+|POP(?:16|32)\()\s*$')
+_RE_PILA = re.compile(r'\b(PUSH|POP)(16|32)\(')
+LOCALI_C = '''
+/* Registri locali (x86_a_c.py, locali=True): dentro le funzioni tradotte i nomi dei registri sono
+ * variabili della funzione; con X si scambiano solo attorno alle chiamate e all'uscita. */
+#define X86_LOCALI x86_reg x86_La, x86_Lc, x86_Ld, x86_Lb, x86_Lsp, x86_Lbp, x86_Lsi, x86_Ldi
+''' + ''.join('#undef %s\n#define %s x86_L%s.%s\n' % (m, m, b, c) for m, b, c in (
+    [('E%sX' % n.upper(), n, 'd') for n in 'acdb'] + [('%sX' % n.upper(), n, 'w') for n in 'acdb']
+    + [('%sL' % n.upper(), n, 'b.l') for n in 'acdb'] + [('%sH' % n.upper(), n, 'b.h') for n in 'acdb']
+    + [('E' + n.upper(), n, 'd') for n in ('sp', 'bp', 'si', 'di')] + [(n.upper(), n, 'w') for n in ('sp', 'bp', 'si', 'di')]))
+
+
 class Traduttore:
     """Segue e traduce le funzioni di un eseguibile PE a 32 bit."""
 
@@ -156,6 +192,13 @@ class Traduttore:
         self.lite = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
         self._bersagli = None
         self.chiamata = 'f_%06x'       # nome C usato nelle chiamate dirette (il banco di prova lo cambia)
+        self.locali = False            # registri in variabili locali delle funzioni (vedi sopra)
+        self.banco = False             # per confronta_x86.py --locali: prima di ogni chiamata, l'effetto x87 atteso
+        self._effetti = {}             # effetto sullo stack x87 delle funzioni già guardate
+        self.effetti_noti = {}         # {indirizzo: effetto} per le funzioni di cui il traduttore non lo capisce da solo
+        self.non_in_linea = set()      # funzioni da chiamare sempre (quelle che un progetto riscrive)
+        self._linea = {}
+        self._in_corso = set()
         self._pulizia = {}
         self._tradotte = {}
         self.riscritti = set()         # byte di codice che qualche istruzione riscrive
@@ -649,6 +692,10 @@ class Traduttore:
             return ['ESP += %d;' % (4 + extra), 'return;']
         if mn == 'call':
             o = op[0]
+            if o.tipo == 'imm' and self.locali and not self.banco:
+                corpo = self._in_linea(o.imm & 0xffffffff)
+                if corpo is not None:
+                    return corpo
             imp = self._importata(o) if o.tipo != 'imm' else None
             if o.tipo != 'imm' and not imp:
                 # La destinazione va letta prima di mettere sullo stack l'indirizzo di ritorno:
@@ -1010,7 +1057,7 @@ class Traduttore:
     # --- una funzione intera ---------------------------------------------------------------------
     def traduci(self, ingresso):
         """Restituisce (Funzione, testo C). Solleva NonTradotta se qualcosa non è reso."""
-        chiave = (ingresso, self.chiamata)
+        chiave = (ingresso, self.chiamata, self.locali, self.banco)
         if chiave not in self._tradotte:
             try:
                 self._tradotte[chiave] = self._traduci(ingresso)
@@ -1031,15 +1078,24 @@ class Traduttore:
                 raise NonTradotta('istruzioni sovrapposte (a 0x%x)' % a)
             fine = a + f.istr[a].dim
         self._vivi(f)
-        corpo = []
-        usati = set()
         indirizzi = sorted(f.istr)
-        for n, a in enumerate(indirizzi):
+        righe_di = {}
+        for a in indirizzi:
             i = f.istr[a]
             try:
-                righe = self._istruzione(f, i)
+                righe_di[a] = self._istruzione(f, i)
             except NonTradotta as e:
                 raise NonTradotta('%s (a 0x%x: %s)' % (e, a, i.testo))
+        all_ingresso = []
+        if self.locali or self.banco:
+            all_ingresso = self._x87_statico(f, righe_di)
+        if self.locali:
+            all_ingresso = self._locali(f, righe_di) + all_ingresso
+        corpo = []
+        usati = set()
+        for n, a in enumerate(indirizzi):
+            i = f.istr[a]
+            righe = righe_di[a]
             if a in f.etichette:
                 corpo.append('L_%06x:' % a)
             corpo.append('    /* %06x: %s */' % (a, i.testo))
@@ -1059,9 +1115,379 @@ class Traduttore:
         testa = ['void %s(void)' % f.nome, '{']
         if usati:
             testa.append('    unsigned %s;' % ', '.join('%sf = 0' % x for x in 'cpazso' if x in usati))
+        testa += all_ingresso
         if indirizzi[0] != ingresso:                    # c'è codice della funzione prima dell'ingresso
             testa.append('    goto L_%06x;' % ingresso)
         return f, '\n'.join(testa + corpo + ['}'])
+
+    # --- funzioni minuscole in linea ---------------------------------------------------------------
+    def _in_linea(self, dest):
+        """Con i registri locali: il C di una funzione minuscola (poche istruzioni in fila che solo copiano valori,
+        poi ret; niente stack, salti, chiamate), da mettere al posto della chiamata; None se non è così.
+        Serve soprattutto alle conversioni in intero (fistp + mov + ret), chiamate centinaia di volte."""
+        if dest in self._linea:
+            return self._linea[dest]
+        self._linea[dest] = None
+        if dest in self.non_in_linea or dest in self.effetti_noti:
+            return None
+        try:
+            g = self.scopri(dest)
+        except NonTradotta:
+            return None
+        ind = sorted(g.istr)
+        if not 2 <= len(ind) <= 8 or ind[0] != dest or g.riscritto is not None:
+            return None
+        ultima = g.istr[ind[-1]]
+        if ultima.mn not in ('ret', 'retn') or ultima.op:
+            return None
+        self._vivi(g)
+        righe = []
+        for n, a in enumerate(ind[:-1]):
+            i = g.istr[a]
+            if a + i.dim != ind[n + 1] or i.pref or i.mn not in ('mov', 'movzx', 'movsx', 'lea', 'fld', 'fild', 'fst', 'fstp',
+                                                                  'fist', 'fistp', 'fldz', 'fld1', 'fxch', 'fabs', 'fchs', 'nop'):
+                return None
+            nomi = set(i.letti) | set(i.scritti)
+            for o in i.op:
+                nomi |= {o.reg, o.base, o.indice, o.seg}
+            if nomi & {'esp', 'sp', 'fs'}:
+                return None
+            try:
+                r = self._istruzione(g, i)
+            except NonTradotta:
+                return None
+            if any(x.startswith(('uint', 'int', '{')) or 'return' in x or 'goto' in x or 'x86_eccezione' in x for x in r):
+                return None
+            righe += r
+        self._linea[dest] = righe
+        return righe
+
+    # --- stack x87 statico -------------------------------------------------------------------------
+    # Nel codice compilato la profondità dello stack x87 in ogni punto di una funzione è fissa. Con locali=True
+    # i valori che una funzione mette sullo stack x87 stanno in variabili sue (x86_F1 il primo, x86_F2 il
+    # secondo...) invece che in X.fst[(X.ftop + i) & 7], e vanno in X solo attorno alle chiamate e all'uscita.
+    # Serve sapere di quanto ogni chiamata sposta lo stack (0, +1 se la funzione chiamata rende un numero
+    # in virgola mobile, negativo per gli aiuti come _ftol): si calcola dalla funzione chiamata; per le
+    # chiamate a destinazione calcolata si deduce da quello che viene dopo, e un controllo nel C lo verifica.
+    # Le funzioni che non si prestano (toccano valori messi da chi le chiama, profondità diverse sullo stesso
+    # punto, fnsave, fptan...) restano come prima.
+    _X87_STRANE = ('x86_finit', 'x86_fldenv', 'x86_frstor', 'x86_fnsave')       # dopo, la profondità non si sa
+    # Si sa di quanto spostano lo stack, ma non vanno nelle funzioni con lo stack statico: fuori dall'intervallo
+    # ammesso fptan e fsincos non mettono il secondo valore (e fyl2x, come lo rende l'emulatore, non toglie il suo)
+    _X87_NON_STATICHE = {'x86_op_fptan': [('usa', 0), ('su',)], 'x86_op_fsincos': [('usa', 0), ('su',)],
+                         'x86_op_fyl2x': [('usa', 1), ('giu',)], 'X.ftop = (X.ftop - 1) & 7': [('su',)],
+                         'X.ftop = (X.ftop + 1) & 7': [('giu',)], 'x86_fnstenv': []}
+    _RE_ST = re.compile(r'ST\((\d)\)')
+    _RE_X87 = re.compile(r'ST\(|x86_fpush\(|x86_fpop\(|x86_op_|x86_fnstsw\(|X\.ftop|x86_f(?:init|ldenv|rstor|nsave|nstenv)\(')
+
+    def _x87_passi(self, righe):
+        """Che cosa fa allo stack x87 il C di un'istruzione, in ordine: ('usa', n), ('su',), ('giu',), ('strana',)."""
+        passi = []
+        for r in righe:
+            if any(s in r for s in self._X87_STRANE):
+                passi.append(('strana',))
+            elif any(s in r for s in self._X87_NON_STATICHE):
+                passi += [('non statica',)] + next(v for s, v in self._X87_NON_STATICHE.items() if s in r)
+            elif 'x86_op_fscale' in r:
+                passi.append(('usa', 1))
+            elif 'x86_op_fsin' in r or 'x86_op_fcos' in r:
+                passi.append(('usa', 0))
+            elif r.startswith('x86_fpush('):
+                passi += [('usa', int(n)) for n in self._RE_ST.findall(r)] + [('su',)]
+            elif r == 'x86_fpop();':
+                passi.append(('giu',))
+            else:
+                passi += [('usa', int(n)) for n in self._RE_ST.findall(r)]
+        return passi
+
+    def effetto_x87(self, ingresso):
+        """Di quanto la funzione sposta lo stack x87 (0, 1, -1...), o None se non si sa."""
+        if ingresso in self.effetti_noti:
+            return self.effetti_noti[ingresso]
+        if ingresso in self._effetti:
+            return self._effetti[ingresso]
+        if ingresso in self._in_corso or len(self._in_corso) > 200:     # ricorsione: non si sa
+            return None
+        try:
+            self.traduci(ingresso)                      # calcola e mette da parte l'effetto
+        except NonTradotta:
+            self._effetti[ingresso] = None
+        return self._effetti.get(ingresso)
+
+    def _x87_statico(self, f, righe_di):
+        self._in_corso.add(f.ingresso)
+        try:
+            return self._x87_statico_dentro(f, righe_di)
+        finally:
+            self._in_corso.discard(f.ingresso)
+
+    def _x87_statico_dentro(self, f, righe_di):
+        re_chiamata = re.compile(r'(?:%s|imp_\w+|x86_chiama)\(' % (self.chiamata.replace('%06x', '[0-9a-f]+')))
+        passi, chiama, effetto, dedotto = {}, {}, {}, set()
+        for a, i in f.istr.items():
+            righe = righe_di[a]
+            # (dal testo, non dal codice dell'istruzione: una chiamata può avere in linea il corpo di una funzione)
+            passi[a] = self._x87_passi(righe) if self._RE_X87.search(' '.join(righe)) else []
+            if any(re_chiamata.match(r) for r in righe):
+                chiama[a] = 'coda' if 'return;' in righe else 'chiama'
+                dest = i.coda if i.coda is not None else (i.op[0].imm & 0xffffffff) if i.mn == 'call' and i.op[0].tipo == 'imm' else None
+                if dest is not None:
+                    effetto[a] = self.effetto_x87(dest)
+                elif any(r.startswith('imp_') for r in righe):
+                    effetto[a] = 0                      # le funzioni di Windows usate qui non rendono numeri in virgola mobile
+                else:
+                    effetto[a] = None
+        usa_x87 = any(passi.values())
+
+        def serve_un_valore(a, d):
+            """Dopo la chiamata in `a` (profondità d) il codice prende dallo stack x87 un valore che non c'è?"""
+            visti, coda = set(), list(f.istr[a].succ)
+            while coda and len(visti) < 200:
+                b = coda.pop()
+                if b in visti or b not in f.istr:
+                    continue
+                visti.add(b)
+                if b in chiama or not f.istr[b].succ:
+                    continue
+                if passi[b]:
+                    p = passi[b][0]
+                    if (p[0] == 'usa' and p[1] >= d) or (p[0] == 'giu' and d <= 0):
+                        return True
+                    continue
+                coda.extend(f.istr[b].succ)
+            return False
+
+        # profondità all'ingresso di ogni istruzione (0 = quella all'ingresso della funzione), "macchia" se dopo
+        # una chiamata dall'effetto sconosciuto non si è ancora visto codice x87
+        prof, statica, strana, uscite = {f.ingresso: (0, False)}, True, False, set()
+        massimo, coda = 0, [f.ingresso]
+        while coda:
+            a = coda.pop()
+            d, macchia = prof[a]
+            i = f.istr[a]
+            for p in passi[a]:
+                macchia = False
+                if p[0] == 'strana':
+                    strana = True
+                elif p[0] == 'non statica':
+                    statica = False
+                elif p[0] == 'usa':
+                    if p[1] >= d:
+                        statica = False                 # un valore messo da chi chiama
+                elif p[0] == 'su':
+                    d += 1
+                    massimo = max(massimo, d)
+                else:
+                    if d <= 0:
+                        statica = False
+                    d -= 1
+            if a in chiama:
+                e = effetto[a]
+                if e is None:
+                    if a not in dedotto and chiama[a] == 'chiama':
+                        e = effetto[a] = 1 if serve_un_valore(a, d) else 0
+                        dedotto.add(a)
+                    macchia = True
+                    e = e or 0
+                d += e
+                massimo = max(massimo, d)
+            if not i.succ or chiama.get(a) == 'coda':
+                uscite.add((d, macchia))
+            for s in i.succ:
+                if s not in f.istr:
+                    continue
+                if s not in prof:
+                    prof[s] = (d, macchia)
+                    coda.append(s)
+                elif prof[s][0] != d:
+                    statica = False                     # due profondità sullo stesso punto: non è codice compilato
+                    strana = True
+                elif prof[s][1] and not macchia:
+                    prof[s] = (d, False)
+                    coda.append(s)
+        if strana or len({d for d, _ in uscite}) != 1 or any(m for _, m in uscite):
+            self._effetti[f.ingresso] = None
+        else:
+            self._effetti[f.ingresso] = next(iter(uscite))[0]
+        if strana or massimo > 8 or len(prof) != len(f.istr):
+            statica = False
+        f.x87_statico = bool(statica and usa_x87)
+        f.x87_massimo = massimo
+        f.x87_perche = (strana, sorted(uscite), statica, len(prof), len(f.istr))
+        if self.banco:                                  # la risposta finta deve spostare lo stack come la funzione vera
+            for a in chiama:
+                righe = righe_di[a]
+                k = next(n for n, r in enumerate(righe) if re_chiamata.match(r))
+                righe_di[a] = righe[:k] + ['x86_banco_x87 = %d;' % (effetto[a] or 0)] + righe[k:]
+        if not (self.locali and f.x87_statico):
+            return []
+        # quale profondità dice X.ftop in ogni punto (0 all'ingresso, quella lasciata dall'ultima chiamata; None se
+        # dipende dalla strada): dove è già quella giusta non serve riscriverla
+        prec = collections.defaultdict(list)
+        for a, i in f.istr.items():
+            for s in i.succ:
+                if s in f.istr:
+                    prec[s].append(a)
+        dopo = {a: prof[a][0] + sum({'su': 1, 'giu': -1}.get(p[0], 0) for p in passi[a]) + (effetto.get(a) or 0) for a in f.istr}
+        detta_in = {a: 0 for a in f.istr}
+        detta_out = {}
+        cambiato = True
+        while cambiato:
+            cambiato = False
+            for a in sorted(f.istr):
+                viste = {detta_out[q] for q in prec[a] if q in detta_out} | ({0} if a == f.ingresso else set())
+                e = next(iter(viste)) if len(viste) == 1 else None
+                u = dopo[a] if a in chiama else e
+                if a not in detta_out or e != detta_in[a] or u != detta_out[a]:
+                    detta_in[a], detta_out[a] = e, u
+                    cambiato = True
+        var = lambda k: 'x86_F%d' % k                                   # noqa: E731
+        posto = lambda k: 'X.fst[(x86_T - %d) & 7]' % k                 # noqa: E731
+
+        def fuori(d, detta):
+            return (['X.ftop = (x86_T - %d) & 7;' % d] if detta != d else []) + ['%s = %s;' % (posto(k), var(k)) for k in range(1, d + 1)]
+        for a in sorted(f.istr):
+            d = prof[a][0]
+            righe, out = righe_di[a], []
+            for r in righe:
+                if self._RE_X87.search(r):
+                    if r == 'x86_fpop();':
+                        d -= 1
+                        continue
+                    if 'x86_op_fscale' in r:
+                        r = '%s = x86_s_fscale(%s, %s);' % (var(d), var(d), var(d - 1))
+                    elif 'x86_op_fsin' in r or 'x86_op_fcos' in r:
+                        r = 'x86_s_%s(&%s);' % ('fsin' if 'fsin' in r else 'fcos', var(d))
+                    spinge = r.startswith('x86_fpush(')
+                    r = self._RE_ST.sub(lambda m: var(d - int(m.group(1))), r)
+                    if spinge:
+                        d += 1
+                        r = '%s = %s;' % (var(d), r[len('x86_fpush('):-2])
+                    r = r.replace('x86_fnstsw()', 'x86_fnstsw_t((x86_T - %d) & 7)' % d)
+                    out.append(r)
+                elif re_chiamata.match(r):
+                    out += fuori(d, detta_in[a])
+                    out.append(r)
+                    if chiama[a] == 'chiama':
+                        d += effetto[a] or 0
+                        out += ['%s = %s;' % (var(k), posto(k)) for k in range(1, d + 1)]
+                        if a in dedotto:
+                            out.append('if (X.ftop != ((x86_T - %d) & 7)) x86_x87_sbilanciato(0x%xu);' % (d, a))
+                elif r == 'return;' and not chiama.get(a):
+                    out += fuori(d, detta_in[a])
+                    out.append(r)
+                else:
+                    out.append(r)
+            righe_di[a] = out
+        testa = ['    x86_fl %s;' % ', '.join(var(k) for k in range(1, massimo + 1))] if massimo else []
+        if any('x86_T' in r for righe in righe_di.values() for r in righe):
+            testa.append('    int x86_T = X.ftop;')
+        return testa
+
+    # --- registri locali -------------------------------------------------------------------------
+    @staticmethod
+    def _registri_del_testo(righe):
+        """I registri nominati nel C di un'istruzione: (tutti, scritti, quante volte ciascuno)."""
+        testo = ' '.join(righe)
+        tutti, scritti, volte = set(), set(), collections.Counter()
+        for m in _RE_REGISTRO.finditer(testo):
+            b = BASI[m.group(1).lower()]
+            tutti.add(b)
+            volte[b] += 1
+            if _RE_ASSEGNA.match(testo, m.end()) or _RE_PRIMA.search(testo, 0, m.start()):
+                scritti.add(b)
+        if _RE_PILA.search(testo):
+            tutti.add('sp')
+            scritti.add('sp')
+            volte['sp'] += 2
+        return tutti, scritti, volte
+
+    def _locali(self, f, righe_di):
+        """Mette nel C delle istruzioni gli scambi fra registri locali e X; rende le righe d'ingresso."""
+        re_chiamata = re.compile(r'(?:%s|imp_\w+|x86_chiama|x86_cpuid)\(' % (self.chiamata.replace('%06x', '[0-9a-f]+')))
+        usa, scrive, puro, tipo = {}, {}, {}, {}
+        for a, i in f.istr.items():
+            righe = righe_di[a]
+            tutti, scritti, volte = self._registri_del_testo(righe)
+            # sicurezza doppia: un registro conta come scritto se lo dice capstone o se lo dice il testo
+            scritti |= {BASI[r] for r in i.scritti if r in BASI}
+            tutti |= scritti | {BASI[r] for r in i.letti if r in BASI}
+            p = set()
+            if i.op and i.op[0].tipo == 'reg' and i.op[0].reg in INTERI:
+                b = BASI[i.op[0].reg]
+                if (i.mn in ('mov', 'lea', 'movzx', 'movsx') or (i.mn == 'pop' and b != 'sp')) and volte[b] == 1 \
+                        and not any(BASI.get(r) == b for r in i.letti):
+                    p.add(b)                            # scritto per intero e di sicuro, senza leggerlo
+            usa[a], scrive[a], puro[a] = frozenset(tutti - p), frozenset(scritti), frozenset(p)
+            if any(re_chiamata.match(r) for r in righe):
+                tipo[a] = 'esce' if 'return;' in righe else 'chiama'
+            elif 'return;' in righe:
+                tipo[a] = 'esce'
+            elif any('x86_eccezione(' in r for r in righe):
+                tipo[a] = 'eccezione'
+        # sporchi, in avanti
+        prec = collections.defaultdict(list)
+        for a, i in f.istr.items():
+            for s in i.succ:
+                if s in f.istr:
+                    prec[s].append(a)
+        sporchi_in = {a: frozenset() for a in f.istr}
+        sporchi_out = {}
+        ordine = sorted(f.istr)
+        cambiato = True
+        while cambiato:
+            cambiato = False
+            for a in ordine:
+                e = frozenset().union(*[sporchi_out.get(q, frozenset()) for q in prec[a]]) if prec[a] else frozenset()
+                u = frozenset() if tipo.get(a) == 'chiama' else e | scrive[a]
+                if e != sporchi_in[a] or u != sporchi_out.get(a):
+                    sporchi_in[a], sporchi_out[a] = e, u
+                    cambiato = True
+        # vivi, all'indietro: chi scambia "usa" anche i registri sporchi (li copia in X)
+        vivi_in = {a: frozenset() for a in f.istr}
+        vivi_out = {a: frozenset() for a in f.istr}
+        cambiato = True
+        while cambiato:
+            cambiato = False
+            for a in reversed(ordine):
+                i = f.istr[a]
+                o = frozenset().union(*[vivi_in[s] for s in i.succ if s in f.istr]) if i.succ else frozenset()
+                k = tipo.get(a)
+                if k in ('chiama', 'esce'):
+                    e = usa[a] | sporchi_in[a]
+                elif k == 'eccezione':
+                    e = usa[a] | sporchi_in[a] | (o - puro[a])
+                else:
+                    e = usa[a] | (o - puro[a])
+                if o != vivi_out[a] or e != vivi_in[a]:
+                    vivi_out[a], vivi_in[a] = o, e
+                    cambiato = True
+        fuori = lambda s: ' '.join('X.%s = x86_L%s;' % (b, b) for b in ORDINE_BASI if b in s)     # noqa: E731
+        dentro = lambda s: ' '.join('x86_L%s = X.%s;' % (b, b) for b in ORDINE_BASI if b in s)    # noqa: E731
+        for a in f.istr:
+            k = tipo.get(a)
+            if not k:
+                continue
+            righe, out = righe_di[a], []
+            esce = fuori(sporchi_in[a] | scrive[a])
+            for n, r in enumerate(righe):
+                if re_chiamata.match(r):
+                    out += [esce, r] if esce else [r]
+                    if not (n + 1 < len(righe) and righe[n + 1] == 'return;') and vivi_out[a]:
+                        out.append(dentro(vivi_out[a]))
+                elif r == 'return;':
+                    if not (n and re_chiamata.match(righe[n - 1])) and esce:
+                        out.append(esce)
+                    out.append(r)
+                elif 'x86_eccezione(' in r:
+                    out.append(r.replace('x86_eccezione(', fuori(sporchi_in[a]) + ' x86_eccezione('))
+                else:
+                    out.append(r)
+            righe_di[a] = out
+        testa = ['    X86_LOCALI;']
+        if vivi_in[f.ingresso]:
+            testa.append('    ' + dentro(vivi_in[f.ingresso]))
+        return testa
 
     def traduci_tutte(self, ingressi, chiusura=False):
         """Traduce più funzioni; con chiusura=True anche quelle che chiamano. Restituisce
@@ -1115,7 +1541,7 @@ def controlla_registri(testo):
 
 
 def scrivi_c(fatte, nome_file_origine='', intestazione='x86rt.h', chiamata='f_%06x', smistamento=True,
-             segnaposto=False, sostituibili=(), registri=False):
+             segnaposto=False, sostituibili=(), registri=False, locali=False):
     """Mette insieme il file C: prototipi, funzioni, smistamento delle chiamate indirette.
     Con segnaposto=True ogni funzione chiamata ma non tradotta riceve una definizione debole che
     chiama x86_non_tradotta(): il programma si collega lo stesso, e chi lo usa può sostituirla
@@ -1127,7 +1553,7 @@ def scrivi_c(fatte, nome_file_origine='', intestazione='x86rt.h', chiamata='f_%0
     ed EBP siano tornati come prima; se no si chiama x86_registri_cambiati() (vedi x86rt.h)."""
     out = ['/* Prodotto da x86_a_c.py (retro-tools)%s. Non modificare a mano. */' %
            (' da ' + nome_file_origine if nome_file_origine else ''),
-           '#include "%s"' % intestazione, _CONTROLLO_REGISTRI if registri else '']
+           '#include "%s"' % intestazione, _CONTROLLO_REGISTRI if registri else ''] + ([LOCALI_C] if locali else [])
     esterne, importate = set(), set()
     for f, _ in fatte.values():
         esterne |= f.chiamate
@@ -1157,6 +1583,22 @@ def scrivi_c(fatte, nome_file_origine='', intestazione='x86rt.h', chiamata='f_%0
     if mancanti:
         out.append('')
     if not smistamento:
+        return '\n'.join(out)
+    if locali:                                          # una tabella a dispersione: una o due prove per chiamata
+        tutte = sorted(set(fatte) | set(mancanti))
+        bit = max(4, (2 * len(tutte) - 1).bit_length())
+        posti = {}
+        for a in tutte:
+            k = ((a * 2654435761) & 0xffffffff) >> (32 - bit)
+            while k in posti:
+                k = (k + 1) & ((1 << bit) - 1)
+            posti[k] = a
+        out += ['static const struct { uint32_t ind; void (*f)(void); } x86_tabella[%d] = {' % (1 << bit)]
+        out += ['    [%d] = { 0x%xu, f_%06x },' % (k, a, a) for k, a in sorted(posti.items())]
+        out += ['};', 'void x86_chiama(uint32_t indirizzo)', '{',
+                '    for (uint32_t k = (indirizzo * 2654435761u) >> %d; x86_tabella[k].ind; k = (k + 1) & %du)' % (32 - bit, (1 << bit) - 1),
+                '        if (x86_tabella[k].ind == indirizzo) { x86_tabella[k].f(); return; }',
+                '    x86_non_tradotta(indirizzo);', '}', '']
         return '\n'.join(out)
     out += ['void x86_chiama(uint32_t indirizzo)', '{', '    switch (indirizzo) {']
     for a in sorted(set(fatte) | set(mancanti)):
@@ -1374,6 +1816,17 @@ def statistiche(tr, ingressi=None):
     }, ok
 
 
+def leggi_effetti(percorso):
+    """File degli effetti x87 noti (per locali): righe "0x4f3a0a -1", # per i commenti. Rende {indirizzo: effetto}."""
+    out = {}
+    with open(percorso) as f:
+        for riga in f:
+            parti = riga.split('#')[0].split()
+            if len(parti) == 2:
+                out[int(parti[0], 16)] = int(parti[1])
+    return out
+
+
 def leggi_ingressi(percorso):
     """Legge un file di indirizzi esadecimali, uno per riga; il resto della riga è commento."""
     ingressi = []
@@ -1413,6 +1866,10 @@ def main():
     a.add_argument('--controlla-registri', action='store_true',
                    help='dopo ogni chiamata controlla che EBX, ESI, EDI, EBP siano tornati come prima '
                         '(chiama x86_registri_cambiati se no: per trovare traduzioni o funzioni scritte a mano sbagliate)')
+    a.add_argument('--locali', action='store_true',
+                   help='registri e stack x87 in variabili locali delle funzioni: codice più veloce (vedi il README, "Registri locali")')
+    a.add_argument('--effetti-x87', metavar='FILE',
+                   help='con --locali: effetto sullo stack x87 delle funzioni che il traduttore non capisce da solo (righe "0x4f3a0a -1")')
     a.add_argument('-o', '--uscita', help='file C da scrivere (altrimenti sullo schermo)')
     b = sub.add_parser('statistiche', help='quante funzioni dell\'eseguibile si traducono e perché le altre no')
     b.add_argument('file')
@@ -1465,11 +1922,18 @@ def main():
     if not ingressi:
         print('Errore: nessun indirizzo da tradurre (dare degli indirizzi, --tutte o --ingressi).', file=sys.stderr)
         return 1
+    if args.locali:
+        if args.controlla_registri:
+            ap.error('--locali non va con --controlla-registri')
+        sys.setrecursionlimit(max(sys.getrecursionlimit(), 20000))
+        tr.locali = True
+        tr.effetti_noti = leggi_effetti(args.effetti_x87) if args.effetti_x87 else {}
     fatte, fallite = tr.traduci_tutte(ingressi, args.chiusura or args.tutte)
     for ind, motivo in fallite.items():
         if ind in sicuri or ind in tr.bersagli_di_chiamata():   # i puntatori solo probabili falliscono in silenzio
             print('0x%06x non tradotta: %s' % (ind, motivo), file=sys.stderr)
-    testo = scrivi_c(fatte, os.path.basename(args.file), segnaposto=args.segnaposto, registri=args.controlla_registri)
+    testo = scrivi_c(fatte, os.path.basename(args.file), segnaposto=args.segnaposto, registri=args.controlla_registri,
+                     locali=args.locali)
     if args.uscita:
         with open(args.uscita, 'w') as fo:
             fo.write(testo)

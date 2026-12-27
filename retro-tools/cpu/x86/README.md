@@ -56,7 +56,7 @@ L_401016:
 - **Flags** are local variables, computed only where a later instruction reads them (live-flag analysis on the
   jump graph). In the example above, `add` computes none.
 - **x87** uses a stack of eight registers of type `x86_fl` and the control word. `x86_fl` is `long double`: on x86
-  processors that is the real x87, so precision and rounding are those of the original. In WebAssembly (or when
+  processors that is the real x87, so precision and rounding are those of the original. In WebAssembly and on 32-bit ARM (or when
   `X86_FL_DOUBLE` is defined) it's `double`, because `long double` there is 128 bits in software: a 53-bit
   mantissa, rounding to integer done by hand following the control word, and 80-bit numbers in memory converted.
   With the real x87, rounding to integer, square root, `fscale` and `fprem` are the x87 instructions themselves
@@ -145,6 +145,39 @@ done, failed = tr.traduci_tutte([0x401000], chiusura=True)
 open('translated.c', 'w').write(scrivi_c(done))
 ```
 
+### Local registers (`--locali`)
+
+Normally the registers live in the global variable `X`: simple, but the compiler has to reload them after every
+write to memory, because it can't know whether that write touched them, and the x87 stack is an array whose index is
+computed at every access. On slow processors this costs a lot. With `--locali` (`Traduttore.locali = True` and
+`scrivi_c(..., locali=True)`) the C changes like this:
+
+- **Registers in variables of the function** (`x86_La`, `x86_Lc`...; the names `EAX`, `AL`... become those). They
+  are exchanged with `X` only before and after each call and on exit, and only the registers that matter: the ones
+  written since the last exchange go to `X`, the ones read later are taken back. Between functions the state is in
+  `X` as always, so hand-written functions and the rest of the program don't change.
+- **Static x87 stack.** In compiled code the depth of the x87 stack at each point is fixed: the values the function
+  pushes become variables (`x86_F1` the first, `x86_F2` the second...). This needs to know how much each call moves
+  the stack (0, +1 if it returns a floating-point number, negative for helpers like `_ftol`): it is computed from
+  the called function. For calls to a computed destination it is deduced from what the code does next, and the C
+  checks that it went that way: if not it calls `x86_x87_sbilanciato(address)`, to be provided like the others.
+  Functions that don't lend themselves (they use values pushed by the caller, `fnsave`, `fptan`...) stay as without
+  `--locali`.
+- **Tiny functions inlined**: a few instructions that copy values and then `ret` (typically the conversions to
+  integer `fistp` + `mov` + `ret`, called hundreds of times).
+- **Indirect calls** through a hash table instead of a `switch`.
+
+`--effetti-x87 FILE` (`Traduttore.effetti_noti`) gives the effect of the functions the translator can't work out by
+itself, usually assembly pieces of the program's C library: one line per function, `0x4f3a0a -1   # _CIfmod`. If
+one is missing the program stops at the check above and says which call to look at. `Traduttore.non_in_linea` is
+the set of functions that must always be called (the ones a project rewrites).
+
+Without `--locali` the generated C is identical, byte for byte, to what it was before.
+
+On Ultim@te Race Pro (4,330 functions, 878 with x87 of which 826 with the static stack; 71 tiny functions inlined,
+one of them at 795 places): the compiled code shrinks by 30% and a race without graphics runs 2 to 3 times faster
+on x86-64; for 32-bit ARM see the project's notes.
+
 ## confronta_x86.py
 
 ```
@@ -187,6 +220,25 @@ To get an exact comparison, the bench compiles the translation with `-DX86_COME_
 `x86rt.h` imitate two approximations of the emulator (Unicorn comes from QEMU 5): transcendental functions computed in
 `double`, and the x87 exception bits in the status word reduced to division by zero alone. Don't use that option in the
 final program, which uses the real instructions.
+
+### Checking the local registers
+
+```
+python3 confronta_x86.py GAME.EXE --tutte --locali [--effetti-x87 effects.txt] [--prove 30]
+```
+
+The normal translation is the reference, already checked against the emulator; `--locali` puts the one with local
+registers next to it, both compiled, and tries them with the same inputs, one function at a time as with
+`--isolate`. With no emulator a whole executable takes about a quarter of an hour.
+
+- Calls to the outside get the same fake answer in both programs, which also moves the x87 stack as the real
+  function would (otherwise the code after the call would make no sense).
+- Only the occupied x87 registers count: above the top the normal translation leaves intermediate values, the one
+  with locals doesn't.
+- An input with which the reference stops doesn't count. If the reference stops on a bad address and the locals
+  don't, it isn't an error: with local registers the compiler removes memory reads whose value isn't needed.
+- Tiny functions stay called here (the fake answer replaces them): inlining is checked by running the whole
+  program, see `WINFINTO_OROLOGIO=finto` in `sistemi/windows`.
 
 ## Results on Ultim@te Race Pro
 

@@ -30,6 +30,7 @@ convert -background none "$QUI/port/icona.svg" -define icon:auto-resize=256,64,4
 # lettere accentate (un utente "Niccolò") non si aprono
 cp "$QUI/port/manifesto.xml" "$OUT/manifesto.xml"
 printf '1 ICON "icona.ico"\n1 24 "manifesto.xml"\n' > "$OUT/risorse.rc"
+sh "$QUI/port/etichetta.sh" windows
 ( cd "$OUT" && "$PY" "$RT/sistemi/windows/winfinto.py" costruisci \
     "$QUI/gioco/cd/estratto/ULTIM@TE RACE PRO/Ultim@te Race Pro.exe" "$QUI"/port/*.c \
     -o "$OUT" --ingressi "$QUI/port/ingressi.txt" --glide --windows --memoria-spostata --risorse risorse.rc --sdl-statica "$SDL/bin/sdl2-config" $SEPARATO )
@@ -60,5 +61,5 @@ for f in sys.argv[2:]:
             for g in fs: z.write(os.path.join(c, g), os.path.relpath(os.path.join(c, g), os.path.dirname(f)))
     elif os.path.exists(f): z.write(f, os.path.basename(f))
 z.close()" "$QUI/lavoro/$NOME.zip" "$OUT/Ultimate Race Pro.exe" "$OUT/prepara" \
-    "$OUT/recomplauncher.json" "$QUI/pubblico/README.txt" "$QUI/pubblico/THIRD-PARTY.txt"
+    "$OUT/recomplauncher.json" "$QUI/pubblico/README.txt" "$QUI/pubblico/THIRD-PARTY.txt" "$QUI/lavoro/costruzioni/windows/BUILD.txt"
 echo "Pronto: $QUI/lavoro/$NOME.zip"

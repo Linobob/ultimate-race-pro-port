@@ -88,3 +88,29 @@ Attenzione alla licenza del font di partenza: va scritta in [`LICENZE.md`](LICEN
   televisore e su sfondi chiari. Provato a 10 pixel: più compatto ma meno leggibile.
 - Larghezza variabile: in una riga di 270 pixel stanno circa 40-45 caratteri (il font di sistema del 3DO,
   a larghezza fissa e solo maiuscolo, ne faceva 29).
+
+## font_a_c.py — usare un font da un programma C
+
+```
+python3 font_a_c.py FONT.txt USCITA.h [--nome font_c] [--insiemi ascii,latin1]
+```
+
+Scrive un file `.h` con il font pronto da includere in un programma C, senza altre librerie: serve a menu
+e messaggi dei port (lo usa [`port/menu`](../port/menu/)). Solo Python standard.
+
+| Opzione | Significato |
+|---|---|
+| `--nome` | nome della variabile C (predefinito `font_c`) |
+| `--insiemi` | gruppi di caratteri da tenere (`ascii`, `latin1`, `latin2`, `greco`, `cirillico`, `tipografici`); senza, tutti quelli del font |
+
+Il file definisce `static const FontC NOME`:
+
+| Campo | Contenuto |
+|---|---|
+| `altezza`, `linea_base` | come nel font di testo |
+| `n`, `glifi` | i glifi in ordine di codice Unicode (per la ricerca binaria): `codice`, `avanzamento`, `sinistra`, `larghezza`, `prima_riga` |
+| `righe` | una parola a 32 bit per riga di glifo; il bit 31 è il punto più a sinistra |
+
+Esempio, il font del menu: `python3 font_a_c.py dejavu-sans-bold-11.txt ../port/menu/font_menu.h --nome font_menu --insiemi ascii,latin1`
+
+Limite: glifi larghi al massimo 32 punti.
