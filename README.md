@@ -6,33 +6,6 @@ An unofficial port of **Ultim@te Race Pro** (Kalisto Entertainment / MicroProse,
 
 **You need your own copy of the game.** There are no game files here: the tracks, cars, sounds and music come from your CD.
 
-## How to play
-
-1. Download the file for your system from [Releases](../../releases).
-   - **Windows 10 or 11 (64-bit):** unzip `...-Windows-x64.zip` and start `Ultimate Race Pro.exe`.
-   - **Linux (x86-64):** make `...-Linux-x64.AppImage` executable and start it, or unpack the `.tar.gz` and start `AppRun`.
-2. The first time, the game asks for your CD. Choose one of these:
-   - a disc image: `.cue` with its `.bin` files, or `.iso`;
-   - a `.zip` with the disc image or the CD files inside;
-   - the CD itself, or a folder with its files.
-3. Press Continue. Then the game code is built from your copy, on your PC: a few minutes, only the first time (and after an update). From then on the CD isn't needed.
-
-**Why it builds on your PC:** the downloads don't contain any of the game's code, translated or not. The port translates the executable of your CD to C and compiles it with the [Zig](https://ziglang.org) C compiler that comes with it (in the `prepara` folder), into the game's folder of data.
-
-**Which version:** the CD release whose `Ultim@te Race Pro.exe` is dated 10 March 1998 (SHA-1 `0066faa7d4dd1ec4b1d4b3cfb575b7e6565e5678`). The port checks it and tells you if yours is different.
-
-**Music:** it's an audio track on the CD, so an `.iso` doesn't have it. Use the `.cue`, or the real CD on Linux. You can also add a folder of numbered WAV files (`02.wav`) later, from the import page.
-
-With [RecompLauncher](https://recomplauncher.com) you only pick your copy of the game and press Play.
-
-## Screenshots
-
-![City](images/city.png)
-
-| | | |
-|---|---|---|
-| ![Main menu](images/menu.png) | ![Canyon](images/canyon.png) | ![Night](images/night.png) |
-
 ## What's new compared to 1998
 
 - Widescreen and ultrawide, full screen, high frame rates with the same car physics at any speed
@@ -44,6 +17,28 @@ With [RecompLauncher](https://recomplauncher.com) you only pick your copy of the
 - Separate volumes for music and effects
 - Smoother steering with a gamepad stick: "Steering response" and "Steering speed" in Settings, Controls
 - Keyboard, gamepad and steering wheel together, with every control remappable (wheels: calibrate them in Settings, Controls, Customize Controls, Wheel; no force feedback)
+
+## Screenshots
+
+![City](images/city.png)
+
+| | | |
+|---|---|---|
+| ![Main menu](images/menu.png) | ![Canyon](images/canyon.png) | ![Night](images/night.png) |
+
+## How to play
+
+1. Download the file for your system from [Releases](../../releases). On Windows 10 or 11 (64-bit), unzip `...-Windows-x64.zip` and start `Ultimate Race Pro.exe`. On Linux (x86-64), make `...-Linux-x64.AppImage` executable and start it, or unpack the `.tar.gz` and start `AppRun`.
+2. The first time, the game asks for your CD. Choose a disc image (`.cue` with its `.bin` files, or `.iso`), a `.zip` with the disc image or the CD files inside, the CD itself, or a folder with its files.
+3. Press Continue. Then the game code is built from your copy, on your PC: a few minutes, only the first time (and after an update). From then on the CD isn't needed.
+
+**Why it builds on your PC:** the downloads don't contain any of the game's code, translated or not. The port translates the executable of your CD to C and compiles it with the [Zig](https://ziglang.org) C compiler that comes with it (in the `prepara` folder), into the game's folder of data.
+
+**Which version:** the CD release whose `Ultim@te Race Pro.exe` is dated 10 March 1998 (SHA-1 `0066faa7d4dd1ec4b1d4b3cfb575b7e6565e5678`). The port checks it and tells you if yours is different.
+
+**Music:** it's an audio track on the CD, so an `.iso` doesn't have it. Use the `.cue`, or the real CD on Linux. You can also add a folder of numbered WAV files (`02.wav`) later, from the import page.
+
+With [RecompLauncher](https://recomplauncher.com) you only pick your copy of the game and press Play.
 
 ## Controls
 
